@@ -2,6 +2,7 @@
 //! `rusqlite` is named only under here.
 
 mod donation;
+mod fund;
 mod lot;
 mod migration;
 mod price;
@@ -71,13 +72,34 @@ mod tests {
     }
 
     #[test]
-    fn a_new_database_is_at_schema_version_one() {
+    fn a_new_database_is_at_schema_version_two() {
         let db = open_in_memory().unwrap();
         let v: i64 = db
             .conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(v, 1);
+        assert_eq!(v, 2);
+    }
+
+    #[test]
+    fn a_version_one_database_keeps_its_lots_and_can_name_a_fund() {
+        let dir = scratch_dir("version_one");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("funder.db");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(include_str!("schema.sql")).unwrap();
+        conn.execute_batch(
+            "INSERT INTO lot (ticker, bought, shares, price)
+             VALUES ('TDF45', '2020-01-10', 10000, 2000);
+             PRAGMA user_version = 1;",
+        )
+        .unwrap();
+        drop(conn);
+        let db = open(&path).unwrap();
+        db.set_fund_name("TDF45", "Target date 2045").unwrap();
+        assert_eq!(db.lots().unwrap()[0].ticker, "TDF45");
+        assert_eq!(db.fund_names().unwrap()["TDF45"], "Target date 2045");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

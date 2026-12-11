@@ -6,6 +6,7 @@ pub mod calc;
 pub mod config;
 pub mod db;
 pub mod donate;
+pub mod fund;
 pub mod id;
 #[cfg(feature = "import")]
 pub mod import;

@@ -6,7 +6,14 @@
 use jluszcz_finance_utils::sqlite::{Migration, Schema};
 
 /// Every change to the schema since version 1, in order.
-const MIGRATIONS: &[Migration] = &[];
+const MIGRATIONS: &[Migration] = &[Migration {
+    version: 2,
+    sql: "CREATE TABLE fund (
+        ticker TEXT PRIMARY KEY CHECK (ticker <> '' AND ticker = upper(ticker)),
+        name   TEXT NOT NULL CHECK (name <> '')
+    );",
+    data: None,
+}];
 
 pub(super) const SCHEMA: Schema = Schema {
     baseline: include_str!("schema.sql"),
