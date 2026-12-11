@@ -27,7 +27,8 @@ shares typed against each; those choices survive recording. `A` restores the aut
 
 `3` shows the Funds: each ticker's name, its price and the date it was set, with what is left of it
 valued at that price. `p` sets the selected fund's price and moves to the next, so a run down the
-list prices them all.
+list prices them all. `e` names the selected fund, and the name is shown beside its ticker on every
+screen.
 
 `import` reads the Buy and Reinvestment rows of a brokerage activity report, dated by trade
 date. Rows bought the same day at the same price are one lot. A lot already held with the same

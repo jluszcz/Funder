@@ -95,9 +95,9 @@ pub(super) fn render(frame: &mut Frame, area: Rect, view: &FundsView) -> Viewpor
 
 #[cfg(test)]
 mod tests {
-    use crate::tui::app::App;
+    use crate::tui::app::{App, Modal};
     use crate::tui::lots::tests::app_with_large_figures;
-    use crate::tui::test_support::{app, ctrl, press, screen, today, type_text};
+    use crate::tui::test_support::{app, ctrl, fixture_db, press, screen, today, type_text};
     use jluszcz_finance_utils::tui::app::App as _;
     use ratatui::crossterm::event::KeyCode;
 
@@ -152,6 +152,76 @@ mod tests {
         let text = screen(&mut app, 120, 20);
         let line = text.lines().find(|l| l.contains("USM")).unwrap();
         assert!(line.contains("none yet") && line.contains('—'), "{line}");
+    }
+
+    /// The Funds screen with the name form open on TDF45.
+    fn naming(mut app: App) -> App {
+        press(&mut app, KeyCode::Char('3'));
+        press(&mut app, KeyCode::Char('e'));
+        app
+    }
+
+    fn app_with_a_name() -> App {
+        let db = fixture_db();
+        db.set_fund_name("TDF45", "Target date 2045").unwrap();
+        App::new(db, today()).unwrap()
+    }
+
+    #[test]
+    fn naming_a_fund_shows_its_name_everywhere_and_keeps_it_selected() {
+        let mut app = naming(app());
+        type_text(&mut app, "Target date 2045");
+        press(&mut app, KeyCode::Enter);
+        assert!(app.modal.is_none());
+        let fund = app.funds_view.selected().unwrap();
+        assert_eq!(fund.ticker, "TDF45");
+        assert_eq!(fund.name.as_deref(), Some("Target date 2045"));
+        let lot = &app.lots_view.rows[0];
+        assert_eq!(lot.name.as_deref(), Some("Target date 2045"));
+    }
+
+    #[test]
+    fn a_blank_name_clears_the_one_the_form_opened_with() {
+        let mut app = naming(app_with_a_name());
+        let Some(Modal::FundName { form, .. }) = &app.modal else {
+            panic!("no name form");
+        };
+        assert_eq!(form.text(0), "Target date 2045");
+        app.on_key(ctrl('u'));
+        press(&mut app, KeyCode::Enter);
+        assert!(app.modal.is_none());
+        assert_eq!(app.funds_view.rows[0].name, None);
+    }
+
+    #[test]
+    fn a_name_too_long_keeps_the_form_open_with_its_text() {
+        let mut app = naming(app());
+        let long = "x".repeat(crate::fund::MAX_NAME + 1);
+        type_text(&mut app, &long);
+        press(&mut app, KeyCode::Enter);
+        assert!(app.status.message().unwrap().error);
+        let Some(Modal::FundName { form, .. }) = &app.modal else {
+            panic!("the form closed");
+        };
+        assert_eq!(form.text(0), long);
+    }
+
+    #[test]
+    fn escape_leaves_a_funds_name_as_it_was() {
+        let mut app = naming(app_with_a_name());
+        type_text(&mut app, " fund");
+        press(&mut app, KeyCode::Esc);
+        assert!(app.modal.is_none());
+        let names = app.db.fund_names().unwrap();
+        assert_eq!(names["TDF45"], "Target date 2045");
+    }
+
+    #[test]
+    fn the_funds_footer_offers_the_name_key() {
+        let mut app = app();
+        press(&mut app, KeyCode::Char('3'));
+        let text = screen(&mut app, 120, 20);
+        assert!(text.lines().last().unwrap().contains("e name"), "{text}");
     }
 
     #[test]

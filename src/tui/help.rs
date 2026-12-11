@@ -82,6 +82,11 @@ pub(super) const FUNDS: &[Entry] = &[
         "price",
         "Set today's price for the selected fund, then select the next one",
     ),
+    Entry::own(
+        "e",
+        "name",
+        "Name the selected fund; a blank name clears it",
+    ),
 ];
 
 pub(super) const FORM: &[Entry] = &[

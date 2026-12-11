@@ -40,6 +40,10 @@ pub(super) enum Modal {
         form: Form,
         ticker: String,
     },
+    FundName {
+        form: Form,
+        ticker: String,
+    },
     /// Waiting for `y`; the question is on the status line.
     DeleteLot(LotId),
     Plan(PlanForm),
@@ -234,6 +238,18 @@ impl App {
                     self.modal = Some(Modal::Price { form, ticker });
                 }
             }
+            KeyCode::Char('e') => {
+                if let Some(t) = self.funds_view.selected() {
+                    let ticker = t.ticker.clone();
+                    let name = t.name.clone().unwrap_or_default();
+                    let form = Form::new(
+                        format!(" Name {ticker} "),
+                        vec![Field::text("Name", name)],
+                        self.today,
+                    );
+                    self.modal = Some(Modal::FundName { form, ticker });
+                }
+            }
             _ => {}
         }
     }
@@ -371,6 +387,22 @@ impl App {
                             return Err(e);
                         }
                     }
+                }
+            },
+            Modal::FundName { mut form, ticker } => match form.on_key(key) {
+                Outcome::Continue => self.modal = Some(Modal::FundName { form, ticker }),
+                Outcome::Cancel => {}
+                Outcome::Submit => {
+                    if let Err(e) = self.db.set_fund_name(&ticker, form.text(0)) {
+                        self.modal = Some(Modal::FundName { form, ticker });
+                        return Err(e);
+                    }
+                    self.reload()?;
+                    let name = self.funds_view.selected().and_then(|t| t.name.as_deref());
+                    self.info(match name {
+                        Some(name) => format!("{ticker} is {name}"),
+                        None => format!("{ticker} has no name"),
+                    });
                 }
             },
             Modal::Plan(mut plan) => match plan.on_key(key, &self.db) {
@@ -540,7 +572,11 @@ impl App {
         match (&self.modal, self.screen) {
             (
                 Some(
-                    Modal::Lot { .. } | Modal::Price { .. } | Modal::Plan(_) | Modal::Record { .. },
+                    Modal::Lot { .. }
+                    | Modal::Price { .. }
+                    | Modal::FundName { .. }
+                    | Modal::Plan(_)
+                    | Modal::Record { .. },
                 ),
                 _,
             ) => vec![help::FORM],
@@ -558,7 +594,13 @@ impl App {
         let mut topics = Vec::new();
         if matches!(
             self.modal,
-            Some(Modal::Lot { .. } | Modal::Price { .. } | Modal::Plan(_) | Modal::Record { .. })
+            Some(
+                Modal::Lot { .. }
+                    | Modal::Price { .. }
+                    | Modal::FundName { .. }
+                    | Modal::Plan(_)
+                    | Modal::Record { .. }
+            )
         ) {
             topics.push(("Form", help::FORM));
         }
@@ -632,7 +674,10 @@ impl jluszcz_finance_utils::tui::app::App for App {
         }
         match &mut self.modal {
             Some(
-                Modal::Lot { form, .. } | Modal::Price { form, .. } | Modal::Record { form, .. },
+                Modal::Lot { form, .. }
+                | Modal::Price { form, .. }
+                | Modal::FundName { form, .. }
+                | Modal::Record { form, .. },
             ) => form::render(frame, body, form, &[]),
             Some(Modal::Plan(plan)) => form::render(frame, body, &plan.form, &plan.notes()),
             Some(Modal::Override(o)) => {
