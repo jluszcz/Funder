@@ -40,8 +40,8 @@ row. A name is trimmed, its runs of whitespace are single spaces, and it is at m
 - `Name` is a column after `Ticker` on Lots, Donations, and Funds. It is left out when no row has
   a name.
 - When a row does not fit, `Name` is first shortened with `…`, to no less than 12 characters. After
-  that, Lots and Donations give up `Name` and then the columns they give up today; Funds keeps
-  `Name` and gives up `Gain %`.
+  that, Lots and Donations give up `Name` and then the columns they give up today; Funds gives up
+  `Gain %`, then `As of`, and `Name` last, so a figure is never cut off to keep a name.
 - The heading over a donation's lots carries the name, which stays when the column does not.
 - The plan form shows the name of the ticker typed, with or without a price.
 - `/` on Lots matches names.

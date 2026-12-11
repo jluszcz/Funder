@@ -50,6 +50,11 @@ const COLUMNS: [Column; 9] = [
     Column::right("Gain %"),
 ];
 
+/// The columns given up, in turn, when a row will not fit: the gain's percent,
+/// since the gain itself stays, then the price's date, and the fund's name only
+/// when the figures would otherwise be cut off.
+const GIVEN_UP: [&str; 3] = ["Gain %", "As of", "Name"];
+
 fn cells(t: &TickerSummary) -> Vec<Span<'static>> {
     vec![
         t.ticker.clone().into(),
@@ -79,7 +84,7 @@ pub(super) fn render(frame: &mut Frame, area: Rect, view: &FundsView) -> Viewpor
     }
     let width = usize::from(area.width);
     let cells = rows.iter().map(cells).collect();
-    let mut table = table::fitted(&COLUMNS, cells, &["Gain %"], width).into_iter();
+    let mut table = table::fitted(&COLUMNS, cells, &GIVEN_UP, width).into_iter();
     let room = usize::from(area.height).saturating_sub(1).max(1);
     let viewport = viewport(view, rows.len(), room);
     let mut lines = vec![
@@ -95,9 +100,12 @@ pub(super) fn render(frame: &mut Frame, area: Rect, view: &FundsView) -> Viewpor
 
 #[cfg(test)]
 mod tests {
+    use crate::db::NewLot;
+    use crate::money::Cents;
+    use crate::shares::Shares;
     use crate::tui::app::{App, Modal};
     use crate::tui::lots::tests::app_with_large_figures;
-    use crate::tui::test_support::{app, ctrl, fixture_db, press, screen, today, type_text};
+    use crate::tui::test_support::{app, ctrl, day, fixture_db, press, screen, today, type_text};
     use jluszcz_finance_utils::tui::app::App as _;
     use ratatui::crossterm::event::KeyCode;
 
@@ -143,6 +151,39 @@ mod tests {
         for cell in ["x…", "$3,000.00", "1020.000", "$1,200,350", "$1,859,650"] {
             assert!(line.contains(cell), "{cell} missing from {line:?}");
         }
+    }
+
+    /// TDF45's row, with the fund named, on a screen `width` wide.
+    fn named_row(app: App, width: u16) -> String {
+        app.db.set_fund_name("TDF45", "Target date 2045").unwrap();
+        let mut app = App::new(app.db, today()).unwrap();
+        press(&mut app, KeyCode::Char('3'));
+        let text = screen(&mut app, width, 20);
+        let line = text.lines().find(|l| l.contains("TDF45")).unwrap();
+        line.to_string()
+    }
+
+    #[test]
+    fn at_eighty_columns_a_named_fund_keeps_its_name_and_its_whole_gain() {
+        let db = fixture_db();
+        db.insert_lot(&NewLot {
+            ticker: "TDF45".into(),
+            bought: day(2020, 6, 1),
+            shares: Shares::whole(400),
+            price: Cents(6_000),
+        })
+        .unwrap();
+        db.set_price("TDF45", today(), Cents(15_000)).unwrap();
+        let line = named_row(App::new(db, today()).unwrap(), 80);
+        assert!(line.contains("Target date 2045"), "{line}");
+        assert!(line.ends_with("$38,650│"), "{line}");
+    }
+
+    #[test]
+    fn a_funds_name_is_given_up_before_a_figure_is_cut_off() {
+        let line = named_row(app_with_large_figures(), 80);
+        assert!(!line.contains("Target"), "{line}");
+        assert!(line.ends_with("$1,859,650│"), "{line}");
     }
 
     #[test]
@@ -234,10 +275,7 @@ mod tests {
         press(&mut app, KeyCode::Enter);
         assert!(app.modal.is_none());
         let tdf = &app.funds_view.rows[0];
-        assert_eq!(
-            tdf.price.as_ref().unwrap().price,
-            crate::money::Cents(5_500)
-        );
+        assert_eq!(tdf.price.as_ref().unwrap().price, Cents(5_500));
         assert_eq!(app.funds_view.selected().unwrap().ticker, "USM");
         press(&mut app, KeyCode::Char('p'));
         type_text(&mut app, "95");
