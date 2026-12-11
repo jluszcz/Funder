@@ -1,6 +1,6 @@
 //! `funder import`: adds the purchases in a brokerage's activity report as
-//! lots, and its outgoing transfers as plans to record. `calamine` is named
-//! only under here; `report` does the rest on plain cells.
+//! lots, its outgoing transfers as plans to record, and its names for funds
+//! that have none. `calamine` is named only under here; `report` does the rest on plain cells.
 
 pub mod report;
 
@@ -21,6 +21,8 @@ pub struct Summary {
     /// gifts.
     pub donations: Vec<DonationInput>,
     pub donations_skipped: usize,
+    /// How many funds with no name were given the report's.
+    pub named: usize,
 }
 
 /// The purchases and transfers on the first sheet with a report's header. A
@@ -46,8 +48,8 @@ pub fn read(path: &Path) -> Result<Report> {
     )
 }
 
-/// Read a report and add the lots and plans it holds that the database does
-/// not.
+/// Read a report and add the lots, plans and fund names it holds that the
+/// database does not.
 pub fn run(db: &Db, path: &Path) -> Result<Summary> {
     add(db, &read(path)?)
 }
@@ -59,11 +61,13 @@ fn add(db: &Db, report: &Report) -> Result<Summary> {
     let (plans, donations_skipped) =
         report::fresh_donations(report::donations(&report.transfers), &db.donations()?);
     db.insert_plans(&plans)?;
+    let named = db.add_fund_names(&report.names)?;
     Ok(Summary {
         lots: lots.len(),
         lots_skipped,
         donations: plans,
         donations_skipped,
+        named,
     })
 }
 
@@ -92,6 +96,7 @@ fn cell(data: &Data) -> Cell {
 mod tests {
     use super::*;
     use calamine::{CellErrorType, ExcelDateTime, ExcelDateTimeType};
+    use std::collections::BTreeMap;
 
     use crate::db::{DonationInput, NewLot, open_in_memory};
     use crate::money::Cents;
@@ -112,6 +117,7 @@ mod tests {
         Report {
             purchases: purchases.to_vec(),
             transfers: Vec::new(),
+            names: BTreeMap::new(),
         }
     }
 
@@ -129,6 +135,7 @@ mod tests {
                 lots_skipped: 0,
                 donations: Vec::new(),
                 donations_skipped: 0,
+                named: 0,
             }
         );
         assert_eq!(
@@ -138,6 +145,7 @@ mod tests {
                 lots_skipped: 2,
                 donations: Vec::new(),
                 donations_skipped: 0,
+                named: 0,
             }
         );
         assert_eq!(db.lots().unwrap().len(), 2);
@@ -164,6 +172,7 @@ mod tests {
                 lots_skipped: 1,
                 donations: Vec::new(),
                 donations_skipped: 0,
+                named: 0,
             }
         );
     }
@@ -179,6 +188,7 @@ mod tests {
                 ticker: "TDF45".into(),
                 shares: Shares::whole(5),
             }],
+            names: BTreeMap::new(),
         };
         assert_eq!(
             add(&db, &report).unwrap(),
@@ -192,6 +202,7 @@ mod tests {
                     value: None,
                 }],
                 donations_skipped: 0,
+                named: 0,
             }
         );
         let plan = &db.donations().unwrap()[0];
@@ -209,9 +220,32 @@ mod tests {
                 lots_skipped: 1,
                 donations: Vec::new(),
                 donations_skipped: 1,
+                named: 0,
             }
         );
         assert_eq!(db.donations().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_report_already_held_still_names_a_fund_with_no_name() {
+        let db = open_in_memory().unwrap();
+        let mut report = bought(&[purchase(4, day(2021, 2, 3), Shares::whole(10))]);
+        report.names = BTreeMap::from([("TDF45".into(), "Target date 2045".into())]);
+        assert_eq!(add(&db, &report).unwrap().named, 1);
+        db.set_fund_name("TDF45", "").unwrap();
+        let again = add(&db, &report).unwrap();
+        assert_eq!((again.lots, again.named), (0, 1));
+        assert_eq!(db.fund_names().unwrap()["TDF45"], "Target date 2045");
+    }
+
+    #[test]
+    fn a_name_set_by_hand_survives_an_import() {
+        let db = open_in_memory().unwrap();
+        db.set_fund_name("TDF45", "Mine").unwrap();
+        let mut report = bought(&[purchase(4, day(2021, 2, 3), Shares::whole(10))]);
+        report.names = BTreeMap::from([("TDF45".into(), "Target date 2045".into())]);
+        assert_eq!(add(&db, &report).unwrap().named, 0);
+        assert_eq!(db.fund_names().unwrap()["TDF45"], "Mine");
     }
 
     #[test]

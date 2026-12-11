@@ -60,6 +60,9 @@ fn main() -> Result<()> {
             for d in &s.donations {
                 println!("  {} {} {} shares", d.date, d.ticker, d.shares);
             }
+            if s.named > 0 {
+                println!("named {} funds", s.named);
+            }
         }
     }
 

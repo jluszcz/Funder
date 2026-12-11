@@ -4,13 +4,14 @@
 //! spreadsheet library exists.
 
 use crate::db::{Donation, DonationInput, Lot, NewLot};
+use crate::fund;
 use crate::money::Cents;
 use crate::shares::Shares;
 use crate::ticker;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use chrono::NaiveDate;
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::collections::{BTreeMap, HashMap};
 use std::hash::Hash;
 
 /// A cell, as far as the import cares.
@@ -45,17 +46,23 @@ pub struct Transfer {
     pub shares: Shares,
 }
 
-/// What a report records: shares bought, and shares given away.
+/// What a report records: shares bought, shares given away, and what it calls
+/// the funds.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Report {
     pub purchases: Vec<Purchase>,
     pub transfers: Vec<Transfer>,
+    /// Each ticker's name, shortened to fit, from its newest row with one.
+    pub names: BTreeMap<String, String>,
 }
 
 const TRANSFER: &str = "Transfer (outgoing)";
 
 /// The columns a purchase is read from, located by name in the header row.
 pub const COLUMNS: [&str; 5] = ["Trade date", "Symbol", "Type", "Quantity", "Price"];
+
+/// The column a fund's name is read from, when the report has it.
+const NAME: &str = "Name";
 
 /// The report's purchases and outgoing transfers, found under its header
 /// row. `None` when no row is the header, so the caller tries the next
@@ -69,25 +76,39 @@ pub fn parse(grid: &[Vec<Cell>], above: usize) -> Result<Option<Report>> {
     else {
         return Ok(None);
     };
+    let name = column(&grid[h], NAME);
     let mut report = Report::default();
+    let mut named_on: HashMap<String, NaiveDate> = HashMap::new();
     for (i, row) in grid.iter().enumerate().skip(h + 1) {
         let n = above + i + 1;
         let Cell::Text(t) = at(row, kind) else {
             continue;
         };
+        if !is_purchase(t) && t != TRANSFER {
+            continue;
+        }
+        let traded = date_at(row, date, n)?;
+        let ticker = ticker_at(row, symbol, n)?;
+        if let Some(Cell::Text(raw)) = name.map(|c| at(row, c))
+            && let Some(name) = fund::shortened(raw)
+            && named_on.get(&ticker).is_none_or(|d| traded > *d)
+        {
+            named_on.insert(ticker.clone(), traded);
+            report.names.insert(ticker.clone(), name);
+        }
         if is_purchase(t) {
             report.purchases.push(Purchase {
                 row: n,
-                bought: date_at(row, date, n)?,
-                ticker: ticker_at(row, symbol, n)?,
+                bought: traded,
+                ticker,
                 shares: quantity_at(row, quantity, n)?,
                 price: cents(at(row, price)).map_err(|e| anyhow!("row {n}: {e:#}"))?,
             });
-        } else if t == TRANSFER {
+        } else {
             report.transfers.push(Transfer {
                 row: n,
-                date: date_at(row, date, n)?,
-                ticker: ticker_at(row, symbol, n)?,
+                date: traded,
+                ticker,
                 shares: transferred_at(row, quantity, n)?,
             });
         }
@@ -143,9 +164,14 @@ fn is_purchase(kind: &str) -> bool {
     kind == "Buy" || kind.starts_with("Reinvestment")
 }
 
+fn column(header: &[Cell], name: &str) -> Option<usize> {
+    header
+        .iter()
+        .position(|c| matches!(c, Cell::Text(t) if t == name))
+}
+
 fn columns(header: &[Cell]) -> Option<[usize; 5]> {
-    let find =
-        |name: &str| (0..header.len()).find(|&c| matches!(&header[c], Cell::Text(t) if t == name));
+    let find = |name| column(header, name);
     Some([
         find(COLUMNS[0])?,
         find(COLUMNS[1])?,
@@ -370,6 +396,64 @@ mod tests {
             shares: l.shares,
             price: l.price,
         }
+    }
+
+    /// A purchase of TDF45 on `trade`, under `name`.
+    fn named(trade: &str, name: &str) -> Vec<Cell> {
+        let mut r = row(trade, "TDF45", "Buy", "1.0000", "$20.0000");
+        r[3] = if name.is_empty() {
+            Cell::Empty
+        } else {
+            text(name)
+        };
+        r
+    }
+
+    #[test]
+    fn each_fund_bought_or_given_is_named() {
+        let names = parse(&grid(), 0).unwrap().unwrap().names;
+        assert_eq!(
+            names,
+            BTreeMap::from([
+                ("TDF45".to_string(), "A fund".to_string()),
+                ("USM".to_string(), "A fund".to_string()),
+            ])
+        );
+    }
+
+    #[test]
+    fn a_fund_the_report_names_twice_has_its_newest_rows_name() {
+        let g = [
+            header(),
+            named("3/1/2022", "Target date 2045"),
+            named("2/3/2021", "Target date"),
+        ];
+        assert_eq!(
+            parse(&g, 0).unwrap().unwrap().names["TDF45"],
+            "Target date 2045"
+        );
+    }
+
+    #[test]
+    fn a_blank_name_on_the_newest_row_leaves_the_older_one() {
+        let g = [
+            header(),
+            named("2/3/2021", "Target date 2045"),
+            named("3/1/2022", ""),
+        ];
+        assert_eq!(
+            parse(&g, 0).unwrap().unwrap().names["TDF45"],
+            "Target date 2045"
+        );
+    }
+
+    #[test]
+    fn a_report_with_no_name_column_still_gives_its_purchases() {
+        let mut g = grid();
+        g[2][3] = text("Description");
+        let report = parse(&g, 0).unwrap().unwrap();
+        assert_eq!(report.purchases.len(), 3);
+        assert!(report.names.is_empty());
     }
 
     #[test]

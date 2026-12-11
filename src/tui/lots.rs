@@ -65,7 +65,7 @@ impl Scroll for LotsView {
     }
 }
 
-/// A lot is found by its purchase date and ticker, as the table draws them.
+/// A lot is found by its purchase date, its ticker, and its fund's name.
 impl Search for LotsView {
     fn search_box(&self) -> &SearchBox {
         &self.search
@@ -82,7 +82,10 @@ impl Search for LotsView {
             .held
             .iter()
             .filter(|r| self.show_all || r.left > Shares::ZERO)
-            .filter(|r| matcher.matches(&format!("{} {}", r.lot.bought, r.lot.ticker), &[]))
+            .filter(|r| {
+                let name = r.name.as_deref().unwrap_or_default();
+                matcher.matches(&format!("{} {} {name}", r.lot.bought, r.lot.ticker), &[])
+            })
             .cloned()
             .collect();
         self.cursor.clamp(self.rows.len());
@@ -118,9 +121,10 @@ pub(super) fn percent(gain: Option<Cents>, basis: Cents) -> String {
     }
 }
 
-const COLUMNS: [Column; 10] = [
+const COLUMNS: [Column; 11] = [
     Column::left("Bought"),
     Column::left("Ticker"),
+    Column::shrinking("Name"),
     Column::right("Shares"),
     Column::right("Left"),
     Column::right("Price"),
@@ -130,15 +134,16 @@ const COLUMNS: [Column; 10] = [
     Column::right("Gain %"),
     Column::left("LT"),
 ];
-/// The columns given up, in turn, when the row will not fit: the lot's whole
-/// size, since `Left` is what is still held, then the gain's percent, since
-/// the gain itself stays.
-const GIVEN_UP: [&str; 2] = ["Shares", "Gain %"];
+/// The columns given up, in turn, when the row will not fit: the fund's name,
+/// since the ticker stays, then the lot's whole size, since `Left` is what is
+/// still held, then the gain's percent, since the gain itself stays.
+const GIVEN_UP: [&str; 3] = ["Name", "Shares", "Gain %"];
 
 fn cells(r: &LotRow) -> Vec<Span<'static>> {
     vec![
         r.lot.bought.to_string().into(),
         r.lot.ticker.clone().into(),
+        r.name.clone().unwrap_or_default().into(),
         r.lot.shares.to_string().into(),
         r.left.to_string().into(),
         r.lot.price.usd().into(),
@@ -189,7 +194,8 @@ pub(super) mod tests {
     use crate::shares::Shares;
     use crate::tui::GAIN;
     use crate::tui::app::App;
-    use crate::tui::test_support::{app, day, fg_of, fixture_db, screen, today};
+    use crate::tui::test_support::{app, day, fg_of, fixture_db, press, screen, today, type_text};
+    use ratatui::crossterm::event::KeyCode;
 
     /// The fixture plus 1,000 TDF45 shares at $1,200 bought in 2020, with
     /// TDF45 at $3,000: a seven-figure basis, value, and gain.
@@ -249,6 +255,34 @@ pub(super) mod tests {
         ] {
             assert!(row.contains(cell), "{cell} missing from {row:?}");
         }
+    }
+
+    fn app_with_names() -> App {
+        let db = fixture_db();
+        db.set_fund_name("TDF45", "Target date 2045").unwrap();
+        db.set_fund_name("USM", "US total market").unwrap();
+        App::new(db, today()).unwrap()
+    }
+
+    #[test]
+    fn each_lot_shows_its_funds_name() {
+        let text = screen(&mut app_with_names(), 160, 20);
+        let row = text.lines().find(|l| l.contains("2020-01-10")).unwrap();
+        assert!(row.contains("Target date 2045"), "{row}");
+    }
+
+    #[test]
+    fn a_search_finds_lots_by_their_funds_name() {
+        let mut app = app_with_names();
+        press(&mut app, KeyCode::Char('/'));
+        type_text(&mut app, "total");
+        let tickers: Vec<&str> = app
+            .lots_view
+            .rows
+            .iter()
+            .map(|r| r.lot.ticker.as_str())
+            .collect();
+        assert_eq!(tickers, ["USM"]);
     }
 
     #[test]

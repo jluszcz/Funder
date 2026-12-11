@@ -31,7 +31,7 @@ pub(super) const LOTS: &[Entry] = &[
     Entry::own(
         "/",
         "search",
-        "Filter the lots by purchase date or ticker as you type -- 2021-03 finds the lots bought that month. Enter keeps the filter and leaves the box; Esc clears it.",
+        "Filter the lots by purchase date, ticker, or fund name as you type -- 2021-03 finds the lots bought that month. Enter keeps the filter and leaves the box; Esc clears it.",
     ),
     Entry::hidden("Esc", "Clear a kept search"),
     SHOW_ALL,
@@ -81,6 +81,11 @@ pub(super) const FUNDS: &[Entry] = &[
         "p",
         "price",
         "Set today's price for the selected fund, then select the next one",
+    ),
+    Entry::own(
+        "e",
+        "name",
+        "Name the selected fund; a blank name clears it",
     ),
 ];
 
