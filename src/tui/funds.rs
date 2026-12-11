@@ -1,4 +1,4 @@
-//! The Funds screen: each ticker held, its price, and its undonated shares
+//! The Funds screen: each ticker held, its name, its price, and its undonated shares
 //! valued at that price.
 
 use super::cursor::{Cursor, Scroll, Viewport};
@@ -38,8 +38,9 @@ impl FundsView {
     }
 }
 
-const COLUMNS: [Column; 8] = [
+const COLUMNS: [Column; 9] = [
     Column::left("Ticker"),
+    Column::shrinking("Name"),
     Column::right("Price"),
     Column::left("As of"),
     Column::right("Left"),
@@ -52,6 +53,7 @@ const COLUMNS: [Column; 8] = [
 fn cells(t: &TickerSummary) -> Vec<Span<'static>> {
     vec![
         t.ticker.clone().into(),
+        t.name.clone().unwrap_or_default().into(),
         t.price
             .as_ref()
             .map_or_else(|| "—".to_string(), |p| p.price.usd())
@@ -93,6 +95,7 @@ pub(super) fn render(frame: &mut Frame, area: Rect, view: &FundsView) -> Viewpor
 
 #[cfg(test)]
 mod tests {
+    use crate::tui::app::App;
     use crate::tui::lots::tests::app_with_large_figures;
     use crate::tui::test_support::{app, ctrl, press, screen, today, type_text};
     use jluszcz_finance_utils::tui::app::App as _;
@@ -124,6 +127,20 @@ mod tests {
         let text = screen(&mut app, 120, 20);
         let line = text.lines().find(|l| l.contains("TDF45")).unwrap();
         for cell in ["$3,000.00", "1020.000", "$1,200,350", "$1,859,650"] {
+            assert!(line.contains(cell), "{cell} missing from {line:?}");
+        }
+    }
+
+    #[test]
+    fn at_a_hundred_and_twenty_columns_a_long_name_shrinks_and_large_figures_stay_whole() {
+        let app = app_with_large_figures();
+        let name = "x".repeat(crate::fund::MAX_NAME);
+        app.db.set_fund_name("TDF45", &name).unwrap();
+        let mut app = App::new(app.db, today()).unwrap();
+        press(&mut app, KeyCode::Char('3'));
+        let text = screen(&mut app, 120, 20);
+        let line = text.lines().find(|l| l.contains("TDF45")).unwrap();
+        for cell in ["x…", "$3,000.00", "1020.000", "$1,200,350", "$1,859,650"] {
             assert!(line.contains(cell), "{cell} missing from {line:?}");
         }
     }

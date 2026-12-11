@@ -22,9 +22,10 @@ pub(super) struct DonationsView {
 
 impl_scroll!(DonationsView, rows);
 
-const COLUMNS: [Column; 8] = [
+const COLUMNS: [Column; 9] = [
     Column::left("Date"),
     Column::left("Ticker"),
+    Column::shrinking("Name"),
     Column::right("Shares"),
     Column::right("Value"),
     Column::right("Basis"),
@@ -47,9 +48,10 @@ const LINE_COLUMNS: [Column; 8] = [
 /// The lines under the selected donation are indented by this much.
 const INDENT: &str = "  ";
 
-/// The gain's percent is given up when a row will not fit, since the gain
-/// itself stays.
-const GIVEN_UP: [&str; 1] = ["Gain %"];
+/// The columns given up, in turn, when a row will not fit: the fund's name,
+/// since the heading over the lines carries it, then the gain's percent, since
+/// the gain itself stays. The lines have no name to give up.
+const GIVEN_UP: [&str; 2] = ["Name", "Gain %"];
 
 /// A plan's value and gain are marked `~`: they are at today's price. A
 /// figure that is missing, `—`, is not approximate.
@@ -74,6 +76,7 @@ fn row_cells(r: &DonationRow) -> Vec<Span<'static>> {
     vec![
         r.donation.date.to_string().into(),
         r.donation.ticker.clone().into(),
+        r.name.clone().unwrap_or_default().into(),
         r.donation.shares.to_string().into(),
         approx(plan, r.totals.value.usd()).into(),
         r.totals.basis.usd().into(),
@@ -142,8 +145,13 @@ pub(super) fn render(frame: &mut Frame, area: Rect, view: &DonationsView) -> Vie
     lines.extend(visible_rows(table, viewport, selected));
     let r = &rows[selected];
     lines.push(Line::default());
+    let name = r
+        .name
+        .as_ref()
+        .map(|n| format!(" · {n}"))
+        .unwrap_or_default();
     lines.push(Line::styled(
-        format!("── {} {} ──", r.donation.date, r.donation.ticker),
+        format!("── {} {}{name} ──", r.donation.date, r.donation.ticker),
         bold,
     ));
     let line_cells = r
@@ -195,7 +203,7 @@ pub(super) fn render(frame: &mut Frame, area: Rect, view: &DonationsView) -> Vie
 #[cfg(test)]
 pub(super) mod tests {
     use crate::calc::select::Pick;
-    use crate::db::DonationInput;
+    use crate::db::{Db, DonationInput};
     use crate::money::Cents;
     use crate::shares::Shares;
     use crate::tui::app::App;
@@ -206,6 +214,12 @@ pub(super) mod tests {
     /// The fixture plus a recorded donation of 4 TDF45 shares for $180 from
     /// the 2020 lot, and the app on the Donations screen.
     pub(crate) fn app_with_donation() -> App {
+        let mut app = App::new(db_with_donation(), today()).unwrap();
+        press(&mut app, KeyCode::Char('2'));
+        app
+    }
+
+    fn db_with_donation() -> Db {
         let db = fixture_db();
         let lot = db.lots().unwrap()[0].id;
         db.write_donation(
@@ -223,9 +237,22 @@ pub(super) mod tests {
             }],
         )
         .unwrap();
+        db
+    }
+
+    #[test]
+    fn the_heading_over_a_donations_lots_names_its_fund_at_any_width() {
+        let db = db_with_donation();
+        db.set_fund_name("TDF45", "Target date 2045").unwrap();
         let mut app = App::new(db, today()).unwrap();
         press(&mut app, KeyCode::Char('2'));
-        app
+        for width in [80, 120] {
+            let text = screen(&mut app, width, 24);
+            assert!(
+                text.contains("── 2026-01-05 TDF45 · Target date 2045 ──"),
+                "{text}"
+            );
+        }
     }
 
     #[test]

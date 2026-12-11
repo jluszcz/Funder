@@ -8,6 +8,9 @@ use ratatui::text::{Line, Span};
 /// The least space between two columns.
 const MIN_GAP: usize = 3;
 
+/// The least a shrinking column is cut to, its `…` included.
+const MIN_SHRUNK: usize = 12;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Align {
     Left,
@@ -17,6 +20,8 @@ pub(super) enum Align {
 pub(super) struct Column {
     pub(super) header: &'static str,
     pub(super) align: Align,
+    /// Whether its cells are cut to fit before any column is given up.
+    shrinks: bool,
 }
 
 impl Column {
@@ -24,6 +29,7 @@ impl Column {
         Column {
             header,
             align: Align::Left,
+            shrinks: false,
         }
     }
 
@@ -31,6 +37,17 @@ impl Column {
         Column {
             header,
             align: Align::Right,
+            shrinks: false,
+        }
+    }
+
+    /// A left-aligned column of free text, cut with `…` when the table is too
+    /// wide and left out when no row has any.
+    pub(super) const fn shrinking(header: &'static str) -> Column {
+        Column {
+            header,
+            align: Align::Left,
+            shrinks: true,
         }
     }
 }
@@ -50,9 +67,9 @@ pub(super) fn natural_width(columns: &[&Column], rows: &[Vec<Span<'static>>]) ->
     widths(columns, rows).iter().sum::<usize>() + columns.len().saturating_sub(1) * MIN_GAP
 }
 
-/// The header line, then one line per row, spread across `width`, after
-/// giving up the columns headed `given_up`, in turn, while the table is too
-/// wide for it.
+/// The header line, then one line per row, spread across `width`. While the
+/// table is too wide, its shrinking column is cut if that is enough to fit it;
+/// otherwise the columns headed `given_up` go, in turn.
 pub(super) fn fitted(
     columns: &[Column],
     mut rows: Vec<Vec<Span<'static>>>,
@@ -60,19 +77,58 @@ pub(super) fn fitted(
     width: usize,
 ) -> Vec<Line<'static>> {
     let mut columns: Vec<&Column> = columns.iter().collect();
-    for header in given_up {
-        if natural_width(&columns, &rows) <= width {
+    if let Some(i) = columns.iter().position(|c| c.shrinks)
+        && rows.iter().all(|r| r[i].content.is_empty())
+    {
+        remove(&mut columns, &mut rows, i);
+    }
+    let mut given_up = given_up.iter();
+    loop {
+        let over = natural_width(&columns, &rows).saturating_sub(width);
+        if over == 0 {
             break;
         }
-        let Some(i) = columns.iter().position(|c| c.header == *header) else {
-            continue;
+        let shrinking = columns.iter().position(|c| c.shrinks);
+        if let Some(i) = shrinking {
+            let w = widths(&columns, &rows)[i];
+            if w >= MIN_SHRUNK + over {
+                cut(&mut rows, i, w - over);
+                break;
+            }
+        }
+        let Some(header) = given_up.next() else {
+            if let Some(i) = shrinking {
+                cut(&mut rows, i, MIN_SHRUNK);
+            }
+            break;
         };
-        columns.remove(i);
-        for row in &mut rows {
-            row.remove(i);
+        if let Some(i) = columns.iter().position(|c| c.header == *header) {
+            remove(&mut columns, &mut rows, i);
         }
     }
     lines(&columns, &rows, width)
+}
+
+fn remove(columns: &mut Vec<&Column>, rows: &mut [Vec<Span<'static>>], i: usize) {
+    columns.remove(i);
+    for row in rows {
+        row.remove(i);
+    }
+}
+
+/// Cuts each of column `i`'s cells wider than `width` to fit it, ending in `…`.
+fn cut(rows: &mut [Vec<Span<'static>>], i: usize, width: usize) {
+    for row in rows {
+        let cell = &mut row[i];
+        if cell.width() <= width {
+            continue;
+        }
+        let mut text = cell.content.to_string();
+        while Span::raw(text.as_str()).width() >= width {
+            text.pop();
+        }
+        cell.content = format!("{}…", text.trim_end()).into();
+    }
 }
 
 /// The header line, then one line per row, spread across `width`.
@@ -171,6 +227,61 @@ mod tests {
         assert_eq!(fits[0], "Name   Amount");
         let narrow = text(&fitted(&[NAME, AMOUNT], rows(), &given_up, 12));
         assert_eq!(narrow, ["Name", "a", "bb"]);
+    }
+
+    const FUND: Column = Column::shrinking("Fund");
+
+    fn fund_rows(name: &str) -> Vec<Vec<Span<'static>>> {
+        vec![vec![name.to_string().into(), "$1.00".into()]]
+    }
+
+    #[test]
+    fn a_shrinking_column_with_nothing_in_it_is_left_out() {
+        let lines = text(&fitted(&[FUND, AMOUNT], fund_rows(""), &[], 30));
+        assert!(!lines[0].contains("Fund"), "{lines:?}");
+    }
+
+    #[test]
+    fn a_shrinking_column_gives_up_only_what_the_width_lacks() {
+        let name = "abcdefghijklmnopqrst";
+        let width = 20 + MIN_GAP + 6;
+        let whole = text(&fitted(&[FUND, AMOUNT], fund_rows(name), &["Fund"], width));
+        assert!(whole[1].starts_with(name), "{whole:?}");
+        let cut = text(&fitted(
+            &[FUND, AMOUNT],
+            fund_rows(name),
+            &["Fund"],
+            width - 5,
+        ));
+        assert_eq!(cut[1], "abcdefghijklmn…    $1.00");
+        assert_eq!(cut[1].chars().count(), width - 5);
+    }
+
+    #[test]
+    fn a_shrinking_column_is_cut_between_characters() {
+        let lines = text(&fitted(
+            &[FUND, AMOUNT],
+            fund_rows(&"é".repeat(20)),
+            &[],
+            15 + MIN_GAP + 6,
+        ));
+        assert!(
+            lines[1].starts_with(&format!("{}… ", "é".repeat(14))),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_column_that_would_shrink_too_far_is_given_up_or_held_at_the_least() {
+        let rows = || fund_rows(&"x".repeat(20));
+        let width = MIN_SHRUNK - 1 + MIN_GAP + 6;
+        let given_up = text(&fitted(&[FUND, AMOUNT], rows(), &["Fund"], width));
+        assert!(!given_up[0].contains("Fund"), "{given_up:?}");
+        let held = text(&fitted(&[FUND, AMOUNT], rows(), &[], width));
+        assert!(
+            held[1].starts_with(&format!("{}…  ", "x".repeat(MIN_SHRUNK - 1))),
+            "{held:?}"
+        );
     }
 
     #[test]

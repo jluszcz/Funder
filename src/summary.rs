@@ -16,6 +16,8 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LotRow {
     pub lot: Lot,
+    /// The fund's name, when it has one.
+    pub name: Option<String>,
     pub left: Shares,
     pub basis: Cents,
     /// `None` with no price on record for the ticker.
@@ -29,6 +31,7 @@ pub struct LotRow {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TickerSummary {
     pub ticker: String,
+    pub name: Option<String>,
     pub price: Option<Price>,
     pub left: Shares,
     pub basis: Cents,
@@ -44,6 +47,7 @@ pub struct Lots {
 
 pub fn lots(db: &Db, today: NaiveDate) -> Result<Lots> {
     let prices = db.current_prices()?;
+    let names = db.fund_names()?;
     let allocated = db.allocated()?;
     let rows: Vec<LotRow> = db
         .lots()?
@@ -53,6 +57,7 @@ pub fn lots(db: &Db, today: NaiveDate) -> Result<Lots> {
             let basis = left.at(lot.price);
             let value = prices.get(&lot.ticker).map(|p| left.at(p.price));
             LotRow {
+                name: names.get(&lot.ticker).cloned(),
                 left,
                 basis,
                 value,
@@ -80,6 +85,7 @@ pub fn lots(db: &Db, today: NaiveDate) -> Result<Lots> {
                 .map(|_| rows.iter().filter_map(|r| r.value).sum::<Cents>());
             TickerSummary {
                 ticker: ticker.to_string(),
+                name: names.get(ticker).cloned(),
                 price,
                 left,
                 basis,
@@ -106,6 +112,8 @@ pub struct LineRow {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DonationRow {
     pub donation: Donation,
+    /// The fund's name, when it has one.
+    pub name: Option<String>,
     pub totals: Totals,
     /// What a plan's lots fall short of its shares; zero for a donation.
     pub shortfall: Shares,
@@ -117,15 +125,18 @@ pub struct DonationRow {
 /// allocated has nothing to value, and needs no price.
 pub fn donations(db: &Db) -> Result<Vec<DonationRow>> {
     let lots: BTreeMap<LotId, Lot> = db.lots()?.into_iter().map(|l| (l.id, l)).collect();
+    let names = db.fund_names()?;
     db.donations()?
         .into_iter()
         .map(|donation| {
+            let name = names.get(&donation.ticker).cloned();
             let allocations = db.allocations(donation.id)?;
             if donation.is_plan() && allocations.is_empty() {
                 return Ok(DonationRow {
                     totals: Totals::default(),
                     shortfall: donation.shares,
                     lines: Vec::new(),
+                    name,
                     donation,
                 });
             }
@@ -166,6 +177,7 @@ pub fn donations(db: &Db) -> Result<Vec<DonationRow>> {
                 shortfall: donation.shares.saturating_sub(totals.shares),
                 totals,
                 lines,
+                name,
                 donation,
             })
         })
@@ -305,6 +317,26 @@ mod tests {
         let row = rows.iter().find(|r| r.donation.id == id).unwrap();
         assert!(row.lines[0].losing);
         assert!(!row.lines[0].long_term);
+    }
+
+    #[test]
+    fn a_funds_name_is_on_every_row_of_its_ticker() {
+        let (db, _, _) = fixture();
+        db.set_fund_name("TDF45", "Target date 2045").unwrap();
+        let name = Some("Target date 2045");
+        let lots = lots(&db, today()).unwrap();
+        assert!(lots.rows.iter().all(|r| r.name.as_deref() == name));
+        assert_eq!(lots.tickers[0].name.as_deref(), name);
+        assert_eq!(donations(&db).unwrap()[0].name.as_deref(), name);
+    }
+
+    #[test]
+    fn a_fund_with_no_name_has_none_on_its_rows() {
+        let (db, _, _) = fixture();
+        let lots = lots(&db, today()).unwrap();
+        assert_eq!(lots.rows[0].name, None);
+        assert_eq!(lots.tickers[0].name, None);
+        assert_eq!(donations(&db).unwrap()[0].name, None);
     }
 
     #[test]

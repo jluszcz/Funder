@@ -17,6 +17,8 @@ pub(super) const SHARES: usize = 2;
 
 pub(super) struct PlanForm {
     pub(super) form: Form,
+    /// The name of the fund typed, when it has one.
+    name: Option<String>,
     /// The preview, or why there is none; empty while nothing is typed.
     pub(super) preview: std::result::Result<Plan, String>,
     today: NaiveDate,
@@ -36,6 +38,7 @@ impl PlanForm {
         );
         let mut plan = PlanForm {
             form,
+            name: None,
             preview: Err(String::new()),
             today,
         };
@@ -74,6 +77,11 @@ impl PlanForm {
     }
 
     fn refresh(&mut self, db: &Db) {
+        self.name = self
+            .form
+            .ticker(TICKER)
+            .and_then(|ticker| Ok(db.fund_names()?.remove(&ticker)))
+            .unwrap_or_default();
         if self.form.text(SHARES).trim().is_empty() {
             self.preview = Err(String::new());
             return;
@@ -84,7 +92,14 @@ impl PlanForm {
             .map_err(|e| format!("{e:#}"));
     }
 
+    /// The fund's name, then the preview.
     pub(super) fn notes(&self) -> Vec<String> {
+        let mut notes: Vec<String> = self.name.iter().cloned().collect();
+        notes.extend(self.preview_notes());
+        notes
+    }
+
+    fn preview_notes(&self) -> Vec<String> {
         match &self.preview {
             Err(e) if e.is_empty() => Vec::new(),
             Err(e) => vec![e.clone()],
@@ -160,6 +175,25 @@ mod tests {
         type_into(&mut p, &db, "25");
         let notes = p.notes().join("\n");
         assert!(notes.contains("5.000 shares short"), "{notes}");
+    }
+
+    #[test]
+    fn a_named_funds_name_is_the_first_note_with_or_without_a_price() {
+        let db = fixture_db();
+        db.set_fund_name("TDF45", "Target date 2045").unwrap();
+        db.set_fund_name("USM", "US total market").unwrap();
+        let priced = PlanForm::new(&db, "TDF45", today());
+        assert_eq!(priced.notes()[0], "Target date 2045");
+        let mut p = PlanForm::new(&db, "", today());
+        p.on_key(shift(KeyCode::BackTab), &db);
+        type_into(&mut p, &db, "usm");
+        assert_eq!(p.notes()[0], "US total market");
+    }
+
+    #[test]
+    fn an_unnamed_fund_adds_no_note() {
+        let db = fixture_db();
+        assert!(PlanForm::new(&db, "TDF45", today()).notes().is_empty());
     }
 
     #[test]
