@@ -40,6 +40,9 @@ with the same date, ticker and shares is skipped, so a gift recorded at another 
 again on the next import, as is a transfer whose plan was deleted. `import` lists each plan it
 adds.
 
+The report's `Name` column names each fund that has no name yet, cut to 40 characters; a name
+already there is kept.
+
 ## Backups
 
 `funder` uploads a copy of the database to S3 when the last upload is older than `interval_days`.
