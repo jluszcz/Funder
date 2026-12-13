@@ -89,7 +89,7 @@ resource "aws_s3_bucket_lifecycle_configuration" "backup" {
     filter {}
 
     expiration {
-      days = 365
+      days = 548
     }
   }
 
