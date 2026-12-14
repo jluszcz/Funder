@@ -58,21 +58,25 @@ Off until a config file switches it on:
 # ~/.config/funder/config.toml
 [backup]
 bucket        = "..."       # required
-profile       = "funder"    # default; a profile in ~/.aws/credentials
+profile       = "funder"    # default; a profile in ~/.aws/config
 interval_days = 7           # default
 ```
 
 A backup is `funder-<timestamp>.db.zst`, a zstd-compressed copy of the database, at the root of a
-bucket that holds nothing else. `funder.tf` creates the bucket and an IAM user that can only
-`PutObject`, and only as a conditional write that never replaces an existing backup. One-time setup:
+bucket that holds nothing else. The backup role can only `PutObject`, and only as a conditional write
+that never replaces an existing backup.
 
-```bash
-terraform init && terraform apply
-aws configure set aws_access_key_id "$(terraform output -raw funder_access_key_id)" --profile funder
-aws configure set aws_secret_access_key "$(terraform output -raw funder_access_key_secret)" --profile funder
-aws configure set region us-east-2 --profile funder
-terraform output -raw backup_bucket   # goes in config.toml's `bucket`
+One-time setup: `terraform apply` creates the bucket, the `funder.backup` role, and a Roles Anywhere profile for it. The
+`funder` AWS profile (dotfiles' `~/.aws/config`) exchanges the `CN=finance-backup` certificate in the login
+keychain (dotfiles' `roles-anywhere-cert`) for one-hour credentials for that role, so no static key exists:
+
+```ini
+[profile funder]
+region = us-east-2
+credential_process = aws_signing_helper credential-process --cert-selector Key=x509Subject,Value=CN=finance-backup --trust-anchor-arn <from /roles-anywhere/trust-anchor-arn> --profile-arn <terraform output -raw backup_profile_arn> --role-arn <terraform output -raw backup_role_arn>
 ```
+
+`terraform output -raw backup_bucket` goes in config.toml's `bucket`.
 
 `funder backup --status` prints the last upload and the next due date; `funder backup --force`
 uploads regardless of the schedule.
