@@ -159,6 +159,65 @@ resource "aws_iam_user_policy" "funder" {
   policy = data.aws_iam_policy_document.funder.json
 }
 
+/**************************************
+* Backup Role (IAM Roles Anywhere)
+**************************************/
+
+# Assumed through IAM Roles Anywhere with the Mac's keychain certificate
+# (dotfiles' roles-anywhere-cert), so the upload gets one-hour credentials and
+# nothing long-lived exists to steal. Same policy as the user above.
+
+data "aws_ssm_parameter" "trust_anchor_arn" {
+  # Published by the AmazonWebServices repo.
+  name = "/roles-anywhere/trust-anchor-arn"
+}
+
+resource "aws_iam_role" "backup" {
+  name = "funder.backup"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect    = "Allow"
+        Principal = { Service = "rolesanywhere.amazonaws.com" }
+        Action    = ["sts:AssumeRole", "sts:TagSession", "sts:SetSourceIdentity"]
+        Condition = {
+          # Only this account's laptop anchor, and only the backup certificate
+          # it issues: another certificate from the same CA gets nothing here.
+          ArnEquals = {
+            "aws:SourceArn" = data.aws_ssm_parameter.trust_anchor_arn.insecure_value
+          }
+          StringEquals = {
+            "aws:PrincipalTag/x509Subject/CN" = "finance-backup"
+          }
+        }
+      }
+    ]
+  })
+}
+
+resource "aws_iam_role_policy" "backup" {
+  name   = "backup"
+  role   = aws_iam_role.backup.name
+  policy = data.aws_iam_policy_document.funder.json
+}
+
+resource "aws_rolesanywhere_profile" "backup" {
+  name      = "funder"
+  enabled   = true
+  role_arns = [aws_iam_role.backup.arn]
+}
+
+# What the `credential_process` line in the AWS profile names.
+output "backup_role_arn" {
+  value = aws_iam_role.backup.arn
+}
+
+output "backup_profile_arn" {
+  value = aws_rolesanywhere_profile.backup.arn
+}
+
 # What goes in config.toml's `bucket`.
 output "backup_bucket" {
   value = aws_s3_bucket.backup.bucket
