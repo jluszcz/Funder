@@ -51,7 +51,11 @@ pub(super) const DONATIONS: &[Entry] = &[
     Entry::hidden("↑/↓", "Select a donation"),
     Entry::hidden("PgUp/PgDn", "Move the selection a screenful"),
     Entry::hidden("Home/End", "Select the first or last donation"),
-    Entry::own("n", "plan", "Plan a donation from a dollar target"),
+    Entry::own(
+        "n",
+        "plan",
+        "Plan a donation from a dollar target; a blank ticker picks the fund that removes the most gain",
+    ),
     Entry::own(
         "r",
         "record",

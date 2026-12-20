@@ -21,7 +21,8 @@ and percent, at the current price; `s` shows the used-up ones too. `a`, `e`, and
 and delete a lot; `/` filters them by date, ticker, or fund name; `?` lists every key.
 
 `2` shows the Donations. `n` plans one from a dollar target, drawing on the long-term lots with the
-highest gain; `r` records it once the shares have moved; `c` marks it claimed.
+highest gain; leaving the ticker blank picks the one fund whose long-term lots remove the most gain
+for the target. `r` records it once the shares have moved; `c` marks it claimed.
 `o` lists every long-term lot a donation could draw on, losing ones in red, and takes the shares
 typed against each; those choices survive recording. A short-term lot is listed, also in red, only
 if the donation already draws on it. `A` restores the automatic choice.
