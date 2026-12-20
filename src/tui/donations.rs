@@ -110,7 +110,7 @@ fn notes(r: &DonationRow) -> Vec<String> {
     let mut notes = Vec::new();
     if r.shortfall > Shares::ZERO {
         notes.push(format!(
-            "Short {} shares: no long-term lot that gains is free; o picks by hand",
+            "Short {} shares: no long-term lot that gains is free; o picks by hand, lots at a loss included",
             r.shortfall
         ));
     }
@@ -299,7 +299,10 @@ pub(super) mod tests {
         press(&mut app, KeyCode::Enter);
         let text = screen(&mut app, 120, 24);
         let note = text.lines().find(|l| l.contains("Short ")).unwrap();
-        assert!(note.contains("o picks by hand"), "{note}");
+        assert!(
+            note.contains("o picks by hand, lots at a loss included"),
+            "{note}"
+        );
         assert!(note.ends_with('│'), "{note}");
     }
 

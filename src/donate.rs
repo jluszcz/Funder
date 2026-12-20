@@ -136,7 +136,7 @@ pub fn record(
     let selection = select::with_manual(&candidates, &manual, shares, valuation, date);
     ensure!(
         selection.shortfall == Shares::ZERO,
-        "{} shares short: no long-term lot that gains is free. o picks by hand",
+        "{} shares short: no long-term lot that gains is free. o picks by hand, lots at a loss included",
         selection.shortfall
     );
     db.write_donation(Some(id), &input, &selection.picks)?;

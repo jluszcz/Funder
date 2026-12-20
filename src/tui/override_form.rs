@@ -1,5 +1,5 @@
-//! The override: every lot a donation could draw on, and the shares to take
-//! from each, typed by hand.
+//! The override: every long-term lot a donation could draw on, and the shares
+//! to take from each, typed by hand.
 
 use super::cursor::{Cursor, Scroll, Viewport, scroll_key};
 use super::form::Outcome;
@@ -40,8 +40,10 @@ pub(super) struct OverrideForm {
 impl_scroll!(OverrideForm, rows);
 
 impl OverrideForm {
-    /// Every lot of the ticker bought by the donation's date with shares to
-    /// spare, in the order the selection would take them.
+    /// Every lot of the ticker that is long-term on the donation's date, with
+    /// shares to spare, in the order the selection would take them. Donating a
+    /// short-term lot deducts only its basis, so one is listed only when the
+    /// donation already draws on it, to be seen and cleared.
     pub(super) fn open(db: &Db, id: DonationId) -> Result<OverrideForm> {
         let donation = db.donation(id)?;
         let price = if donation.is_plan() {
@@ -54,7 +56,10 @@ impl OverrideForm {
             .context("a donation with no valuation")?;
         let allocations = db.allocations(id)?;
         let mut candidates = db.candidates(&donation.ticker, Some(id))?;
-        candidates.retain(|c| c.bought <= donation.date);
+        candidates.retain(|c| {
+            is_long_term(c.bought, donation.date)
+                || (c.bought <= donation.date && allocations.iter().any(|a| a.lot == c.lot))
+        });
         candidates.sort_by_key(|c| (c.price, c.bought, c.lot));
         for a in &allocations {
             ensure!(
@@ -254,7 +259,8 @@ pub(super) fn render(frame: &mut Frame, area: Rect, o: &OverrideForm) -> Viewpor
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::NewLot;
+    use crate::db::{DonationInput, NewLot};
+    use crate::id::LotId;
     use crate::money::Cents;
     use crate::tui::test_support::{day, draw, draw_buffer, fixture_db, key, today};
     use jluszcz_finance_utils::tui::testing::buffer_text;
@@ -441,11 +447,54 @@ mod tests {
         assert!(o.picks().unwrap().is_empty());
     }
 
+    /// A 12-share plan for TDF45, and a short-term lot of it bought at `price`.
+    fn plan_with_short_term_lot(db: &Db, price: Cents) -> (DonationId, LotId) {
+        let lot = db
+            .insert_lot(&NewLot {
+                ticker: "TDF45".into(),
+                bought: day(2026, 1, 5),
+                shares: Shares::whole(5),
+                price,
+            })
+            .unwrap();
+        (plan(db, 12), lot)
+    }
+
+    fn draw_on(db: &Db, id: DonationId, lot: LotId) {
+        let input = DonationInput::of(&db.donation(id).unwrap());
+        let pick = Pick {
+            lot,
+            shares: Shares::whole(1),
+            manual: true,
+        };
+        db.write_donation(Some(id), &input, &[pick]).unwrap();
+    }
+
+    #[test]
+    fn a_short_term_lot_is_not_listed() {
+        let db = fixture_db();
+        let (id, lot) = plan_with_short_term_lot(&db, Cents(1_000));
+        let o = OverrideForm::open(&db, id).unwrap();
+        assert_eq!(o.rows.len(), 2);
+        assert!(o.rows.iter().all(|r| r.candidate.lot != lot));
+    }
+
+    #[test]
+    fn a_short_term_lot_the_donation_already_draws_on_is_still_listed() {
+        let db = fixture_db();
+        let (id, lot) = plan_with_short_term_lot(&db, Cents(1_000));
+        draw_on(&db, id, lot);
+        let o = OverrideForm::open(&db, id).unwrap();
+        let row = o.rows.iter().find(|r| r.candidate.lot == lot).unwrap();
+        assert!(!row.long_term);
+        assert_eq!(row.text.value(), "1.000");
+    }
+
     #[test]
     fn short_term_and_losing_rows_are_labelled_and_drawn_red() {
         let db = fixture_db();
-        db.set_price("USM", today(), Cents(5_000)).unwrap();
-        let id = crate::donate::save_plan(&db, "USM", Shares::whole(5), today()).unwrap();
+        let (id, lot) = plan_with_short_term_lot(&db, Cents(6_000));
+        draw_on(&db, id, lot);
         let o = OverrideForm::open(&db, id).unwrap();
         let area = Rect::new(0, 0, 120, 23);
         let buffer = draw_buffer(120, 24, |f| {

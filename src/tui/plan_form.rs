@@ -121,7 +121,7 @@ impl PlanForm {
                 )];
                 if plan.selection.shortfall > Shares::ZERO {
                     notes.push(format!(
-                        "{} shares short: o picks lots by hand once saved",
+                        "{} shares short: o picks lots by hand once saved, those at a loss included",
                         plan.selection.shortfall
                     ));
                 }
