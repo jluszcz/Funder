@@ -27,9 +27,10 @@ typed against each; those choices survive recording. A short-term lot is listed,
 if the donation already draws on it. `A` restores the automatic choice.
 
 `3` shows the Funds: each ticker's name, its price and the date it was set, with what is left of it
-valued at that price. `p` sets the selected fund's price and moves to the next, so a run down the
-list prices them all. `e` names the selected fund, and the name is shown beside its ticker
-wherever the terminal is wide enough.
+valued at that price. `e` edits the selected fund's price and name. Saving a price dates it today
+and opens the next fund, so a run down the list prices them all; `Esc` stops. A new name alone
+closes the form and leaves the price's date as it was. The name is shown beside its
+ticker wherever the terminal is wide enough.
 
 `import` reads the Buy and Reinvestment rows of a brokerage activity report, dated by trade
 date. Rows bought the same day at the same price are one lot. A lot already held with the same

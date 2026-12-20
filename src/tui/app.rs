@@ -12,6 +12,7 @@ use super::search::{self, Search};
 use super::text::is_bare;
 use crate::db::{Db, DonationInput, NewLot};
 use crate::donate;
+use crate::fund;
 use crate::id::{DonationId, LotId};
 use crate::summary::{self, DonationRow, LotRow};
 use anyhow::{Result, ensure};
@@ -51,11 +52,7 @@ pub(super) enum Modal {
         form: Form,
         editing: Option<LotId>,
     },
-    Price {
-        form: Form,
-        ticker: String,
-    },
-    FundName {
+    Fund {
         form: Form,
         ticker: String,
     },
@@ -78,6 +75,9 @@ const LOT_BOUGHT: usize = 0;
 const LOT_TICKER: usize = 1;
 const LOT_SHARES: usize = 2;
 const LOT_PRICE: usize = 3;
+
+pub(super) const FUND_PRICE: usize = 0;
+pub(super) const FUND_NAME: usize = 1;
 
 pub(super) struct App {
     pub(super) db: Db,
@@ -234,37 +234,31 @@ impl App {
         Ok(())
     }
 
+    fn edit_selected_fund(&mut self) {
+        let Some(t) = self.funds_view.selected() else {
+            return;
+        };
+        let ticker = t.ticker.clone();
+        let price = t
+            .price
+            .as_ref()
+            .map(|p| p.price.to_string())
+            .unwrap_or_default();
+        let form = Form::new(
+            format!(" Edit {ticker} "),
+            vec![
+                Field::text("Price", price),
+                Field::text("Name", t.name.clone().unwrap_or_default()),
+            ],
+            self.today,
+        );
+        self.modal = Some(Modal::Fund { form, ticker });
+    }
+
     fn funds_key(&mut self, key: KeyEvent) {
         match key.code {
             code if scroll_key(&mut self.funds_view, code) => {}
-            KeyCode::Char('p') => {
-                if let Some(t) = self.funds_view.selected() {
-                    let ticker = t.ticker.clone();
-                    let current = t
-                        .price
-                        .as_ref()
-                        .map(|p| p.price.to_string())
-                        .unwrap_or_default();
-                    let form = Form::new(
-                        format!(" {ticker} on {} ", self.today),
-                        vec![Field::text("Price", current)],
-                        self.today,
-                    );
-                    self.modal = Some(Modal::Price { form, ticker });
-                }
-            }
-            KeyCode::Char('e') => {
-                if let Some(t) = self.funds_view.selected() {
-                    let ticker = t.ticker.clone();
-                    let name = t.name.clone().unwrap_or_default();
-                    let form = Form::new(
-                        format!(" Name {ticker} "),
-                        vec![Field::text("Name", name)],
-                        self.today,
-                    );
-                    self.modal = Some(Modal::FundName { form, ticker });
-                }
-            }
+            KeyCode::Char('e') => self.edit_selected_fund(),
             _ => {}
         }
     }
@@ -379,45 +373,14 @@ impl App {
                     }
                 }
             },
-            Modal::Price { mut form, ticker } => match form.on_key(key) {
-                Outcome::Continue => self.modal = Some(Modal::Price { form, ticker }),
+            Modal::Fund { mut form, ticker } => match form.on_key(key) {
+                Outcome::Continue => self.modal = Some(Modal::Fund { form, ticker }),
                 Outcome::Cancel => {}
                 Outcome::Submit => {
-                    let saved = form.cents(0).and_then(|price| {
-                        self.db
-                            .set_price(&ticker, self.today, price)
-                            .map(|()| price)
-                    });
-                    match saved {
-                        Ok(price) => {
-                            self.reload()?;
-                            // Funds are priced by running down the list.
-                            if self.screen == Screen::Funds {
-                                self.funds_view.select_next();
-                            }
-                            self.info(format!("{ticker} is {price} a share as of {}", self.today));
-                        }
-                        Err(e) => {
-                            self.modal = Some(Modal::Price { form, ticker });
-                            return Err(e);
-                        }
-                    }
-                }
-            },
-            Modal::FundName { mut form, ticker } => match form.on_key(key) {
-                Outcome::Continue => self.modal = Some(Modal::FundName { form, ticker }),
-                Outcome::Cancel => {}
-                Outcome::Submit => {
-                    if let Err(e) = self.db.set_fund_name(&ticker, form.text(0)) {
-                        self.modal = Some(Modal::FundName { form, ticker });
+                    if let Err(e) = self.save_fund(&form, &ticker) {
+                        self.modal = Some(Modal::Fund { form, ticker });
                         return Err(e);
                     }
-                    self.reload()?;
-                    let name = self.funds_view.selected().and_then(|t| t.name.as_deref());
-                    self.info(match name {
-                        Some(name) => format!("{ticker} is {name}"),
-                        None => format!("{ticker} has no name"),
-                    });
                 }
             },
             Modal::Plan(mut plan) => match plan.on_key(key, &self.db) {
@@ -521,6 +484,51 @@ impl App {
         Ok(())
     }
 
+    fn save_fund(&mut self, form: &Form, ticker: &str) -> Result<()> {
+        let held = self.funds_view.rows.iter().find(|t| t.ticker == ticker);
+        let held_name = held.and_then(|t| t.name.clone());
+        let held_price = held.and_then(|t| t.price.as_ref()).map(|p| p.price);
+
+        let name = fund::normalize(form.text(FUND_NAME))?;
+        let renamed = name != held_name;
+        let price = if held_price.is_none() && form.text(FUND_PRICE).trim().is_empty() {
+            None
+        } else {
+            Some(form.cents(FUND_PRICE)?)
+        };
+        // Renaming a fund says nothing about its price, so an old one keeps its
+        // date; saving with nothing changed confirms the price as today's.
+        let price = price.filter(|_| !renamed || price != held_price);
+
+        self.db.save_fund(
+            ticker,
+            name.as_deref().unwrap_or_default(),
+            price.map(|p| (self.today, p)),
+        )?;
+        self.reload()?;
+
+        let mut said = Vec::new();
+        if renamed {
+            said.push(match name {
+                Some(name) => format!("{ticker} is {name}"),
+                None => format!("{ticker} has no name"),
+            });
+        }
+        if let Some(price) = price {
+            said.push(format!("{ticker} is {price} a share as of {}", self.today));
+            // Funds are priced by running down the list, which ends at the last.
+            let priced = self.funds_view.selected_index();
+            self.funds_view.select_next();
+            if self.funds_view.selected_index() != priced {
+                self.edit_selected_fund();
+            }
+        }
+        if !said.is_empty() {
+            self.info(said.join("; "));
+        }
+        Ok(())
+    }
+
     fn save_lot(&mut self, form: &Form, editing: Option<LotId>) -> Result<()> {
         let lot = NewLot {
             bought: form.date(LOT_BOUGHT)?,
@@ -596,11 +604,7 @@ impl App {
         match (&self.modal, self.screen) {
             (
                 Some(
-                    Modal::Lot { .. }
-                    | Modal::Price { .. }
-                    | Modal::FundName { .. }
-                    | Modal::Plan(_)
-                    | Modal::Record { .. },
+                    Modal::Lot { .. } | Modal::Fund { .. } | Modal::Plan(_) | Modal::Record { .. },
                 ),
                 _,
             ) => help::FORM,
@@ -618,13 +622,7 @@ impl App {
         let mut topics = Vec::new();
         if matches!(
             self.modal,
-            Some(
-                Modal::Lot { .. }
-                    | Modal::Price { .. }
-                    | Modal::FundName { .. }
-                    | Modal::Plan(_)
-                    | Modal::Record { .. }
-            )
+            Some(Modal::Lot { .. } | Modal::Fund { .. } | Modal::Plan(_) | Modal::Record { .. })
         ) {
             topics.push(("Form", help::FORM));
         }
@@ -708,10 +706,7 @@ impl jluszcz_finance_utils::tui::app::App for App {
         }
         match &mut self.modal {
             Some(
-                Modal::Lot { form, .. }
-                | Modal::Price { form, .. }
-                | Modal::FundName { form, .. }
-                | Modal::Record { form, .. },
+                Modal::Lot { form, .. } | Modal::Fund { form, .. } | Modal::Record { form, .. },
             ) => form::render(frame, body, form, &[]),
             Some(Modal::Plan(plan)) => form::render(frame, body, &plan.form, &plan.notes()),
             Some(Modal::Override(o)) => {
