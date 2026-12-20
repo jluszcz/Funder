@@ -21,8 +21,9 @@ pub(super) struct PlanForm {
     pub(super) form: Form,
     /// The name of the fund typed or chosen, when it has one.
     name: Option<String>,
-    /// The fund chosen for the target while the ticker is blank.
-    best: Option<BestFund>,
+    /// The fund chosen for the target while the ticker is blank, or why
+    /// none could be; none while the target is blank too.
+    best: Option<std::result::Result<BestFund, String>>,
     /// The preview, or why there is none; empty while nothing is typed.
     pub(super) preview: std::result::Result<Plan, String>,
     today: NaiveDate,
@@ -72,16 +73,19 @@ impl PlanForm {
     fn fill_shares(&mut self, db: &Db) {
         self.best = None;
         if self.form.text(TICKER).trim().is_empty() {
-            self.best = self
-                .form
-                .cents(TARGET)
-                .and_then(|target| donate::best_fund(db, target, self.today))
-                .ok();
+            if !self.form.text(TARGET).trim().is_empty() {
+                self.best = Some(
+                    self.form
+                        .cents(TARGET)
+                        .and_then(|target| donate::best_fund(db, target, self.today))
+                        .map_err(|e| format!("{e:#}")),
+                );
+            }
             let shares = match &self.best {
-                Some(BestFund {
+                Some(Ok(BestFund {
                     choice: Choice::Best { shares, .. },
                     ..
-                }) => shares.to_string(),
+                })) => shares.to_string(),
                 _ => String::new(),
             };
             self.form.set(SHARES, shares);
@@ -116,10 +120,14 @@ impl PlanForm {
     /// The fund chosen, or else its name; the preview; then the funds that
     /// could not be weighed.
     pub(super) fn notes(&self) -> Vec<String> {
-        let Some(best) = &self.best else {
-            let mut notes: Vec<String> = self.name.iter().cloned().collect();
-            notes.extend(self.preview_notes());
-            return notes;
+        let best = match &self.best {
+            None => {
+                let mut notes: Vec<String> = self.name.iter().cloned().collect();
+                notes.extend(self.preview_notes());
+                return notes;
+            }
+            Some(Err(e)) => return vec![e.clone()],
+            Some(Ok(best)) => best,
         };
         let mut notes = match &best.choice {
             Choice::Best { ticker, .. } => {
@@ -139,13 +147,13 @@ impl PlanForm {
     fn none_covers(&self) -> String {
         let target = self.form.cents(TARGET).map(|c| c.usd()).unwrap_or_default();
         match &self.best {
-            Some(BestFund {
+            Some(Ok(BestFund {
                 choice:
                     Choice::NoneCovers {
                         closest: Some((ticker, value)),
                     },
                 ..
-            }) => format!(
+            })) => format!(
                 "No one fund covers {target}; {ticker} comes closest at {}",
                 value.usd()
             ),
@@ -156,11 +164,18 @@ impl PlanForm {
     /// The ticker typed, or the one chosen while the field is blank.
     fn ticker(&self) -> Result<String> {
         match &self.best {
-            Some(BestFund {
+            Some(Ok(BestFund {
                 choice: Choice::Best { ticker, .. },
                 ..
-            }) => Ok(ticker.clone()),
-            Some(_) => bail!("{}", self.none_covers()),
+            })) => Ok(ticker.clone()),
+            Some(Ok(_)) => bail!("{}", self.none_covers()),
+            Some(Err(e)) => bail!("{e}"),
+            // A blank ticker asks for the fund to be chosen, so what is
+            // missing is the target it is chosen for.
+            None if self.form.text(TICKER).trim().is_empty() => {
+                self.form.cents(TARGET)?;
+                bail!("a target is needed to choose the fund")
+            }
             None => self.form.ticker(TICKER),
         }
     }
@@ -259,6 +274,25 @@ mod tests {
         );
         assert_eq!(p.form.text(SHARES), "");
         assert!(p.parsed().is_err());
+    }
+
+    #[test]
+    fn a_blank_ticker_with_an_unreadable_target_blames_the_target() {
+        let db = fixture_db();
+        let mut p = blank(&db);
+        type_into(&mut p, &db, "6x0");
+        let err = format!("{:#}", p.parsed().unwrap_err());
+        assert!(err.starts_with("Target $"), "{err}");
+        assert_eq!(p.notes(), [err]);
+    }
+
+    #[test]
+    fn a_blank_ticker_with_no_target_asks_for_the_target() {
+        let db = fixture_db();
+        let p = blank(&db);
+        let err = format!("{:#}", p.parsed().unwrap_err());
+        assert!(err.starts_with("Target $"), "{err}");
+        assert!(p.notes().is_empty(), "{:?}", p.notes());
     }
 
     #[test]
