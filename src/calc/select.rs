@@ -35,8 +35,7 @@ pub struct Selection {
 /// `need` shares from the long-term lots that gain at `valuation`, cheapest
 /// first (the highest gain per share, since every lot is donated at one
 /// price), then oldest, then by id; the last lot taken is split. Short-term
-/// and losing lots are never chosen here: a shortfall is reported instead,
-/// and only a manual pick reaches them.
+/// and losing lots are never chosen here: a shortfall is reported instead.
 pub fn automatic(
     candidates: &[Candidate],
     need: Shares,
