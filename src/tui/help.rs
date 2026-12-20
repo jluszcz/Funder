@@ -5,10 +5,16 @@ use jluszcz_finance_utils::tui::help::Entry;
 pub(super) use jluszcz_finance_utils::tui::help::footer_items;
 pub(super) use jluszcz_finance_utils::tui::help::render_panel as render;
 
+/// What separates one footer item from the next.
+pub(super) const SEPARATOR: &str = " · ";
+
+/// The app-wide keys, which the footer sets against its right edge.
 pub(super) const GLOBAL: &[Entry] = &[
-    Entry::own("1", "lots", "Show the Lots"),
-    Entry::own("2", "donations", "Show the Donations"),
-    Entry::own("3", "funds", "Show the Funds"),
+    Entry::own(
+        "1-3",
+        "screens",
+        "Show the Lots (1), the Donations (2), or the Funds (3)",
+    ),
     Entry::own("?", "help", "Open this panel (F1 too)"),
     Entry::own("q", "quit", "Quit"),
 ];
@@ -171,7 +177,7 @@ mod tests {
     #[test]
     fn every_footer_fits_in_a_hundred_and_twenty_columns() {
         for table in ALL {
-            let line = footer_items(&[table, GLOBAL]).join("  ");
+            let line = footer_items(&[table, GLOBAL]).join(SEPARATOR);
             assert!(line.chars().count() <= 120, "{line}");
         }
     }
