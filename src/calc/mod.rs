@@ -4,6 +4,7 @@
 use crate::money::Cents;
 use crate::shares::Shares;
 
+pub mod best;
 pub mod gain;
 pub mod select;
 pub mod term;

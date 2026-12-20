@@ -765,7 +765,7 @@ mod tests {
     use crate::db::DonationInput;
     use crate::shares::Shares;
     use crate::tui::donations::tests::app_with_donation;
-    use crate::tui::test_support::{app, ctrl, day, press, screen, today, type_text};
+    use crate::tui::test_support::{app, ctrl, day, press, screen, shift, today, type_text};
     use jluszcz_finance_utils::tui::app::App as _;
     use jluszcz_finance_utils::tui::status;
 
@@ -1116,6 +1116,26 @@ mod tests {
     fn on_donations(mut app: App) -> App {
         press(&mut app, KeyCode::Char('2'));
         app
+    }
+
+    #[test]
+    fn enter_on_a_blank_ticker_plans_the_best_fund() {
+        let mut app = on_donations(app());
+        press(&mut app, KeyCode::Char('n'));
+        app.on_key(shift(KeyCode::BackTab));
+        app.on_key(ctrl('u'));
+        press(&mut app, KeyCode::Tab);
+        type_text(&mut app, "620");
+        press(&mut app, KeyCode::Enter);
+        assert!(
+            app.modal.is_none(),
+            "{:?}",
+            app.status.message().map(|s| &s.text)
+        );
+        let plan = &app.donations_view.rows[app.donations_view.cursor.index()];
+        assert!(plan.donation.is_plan());
+        assert_eq!(plan.donation.ticker, "TDF45");
+        assert_eq!(plan.donation.shares, Shares::whole(12));
     }
 
     #[test]

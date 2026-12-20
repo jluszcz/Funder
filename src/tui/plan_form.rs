@@ -1,13 +1,15 @@
 //! The plan form: a ticker and a dollar target, the shares that buys at the
-//! current price, and a live preview of the lots it would draw on.
+//! current price, and a live preview of the lots it would draw on. A blank
+//! ticker leaves the fund to [`donate::best_fund`].
 
 use super::form::{Field, Form, Outcome};
 use super::lots::percent;
+use crate::calc::best::Choice;
 use crate::calc::plan_shares;
 use crate::db::Db;
-use crate::donate::{self, Plan};
+use crate::donate::{self, BestFund, Plan};
 use crate::shares::Shares;
-use anyhow::Result;
+use anyhow::{Result, bail};
 use chrono::NaiveDate;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
@@ -17,8 +19,11 @@ pub(super) const SHARES: usize = 2;
 
 pub(super) struct PlanForm {
     pub(super) form: Form,
-    /// The name of the fund typed, when it has one.
+    /// The name of the fund typed or chosen, when it has one.
     name: Option<String>,
+    /// The fund chosen for the target while the ticker is blank, or why
+    /// none could be; none while the target is blank too.
+    best: Option<std::result::Result<BestFund, String>>,
     /// The preview, or why there is none; empty while nothing is typed.
     pub(super) preview: std::result::Result<Plan, String>,
     today: NaiveDate,
@@ -39,6 +44,7 @@ impl PlanForm {
         let mut plan = PlanForm {
             form,
             name: None,
+            best: None,
             preview: Err(String::new()),
             today,
         };
@@ -65,6 +71,26 @@ impl PlanForm {
     }
 
     fn fill_shares(&mut self, db: &Db) {
+        self.best = None;
+        if self.form.text(TICKER).trim().is_empty() {
+            if !self.form.text(TARGET).trim().is_empty() {
+                self.best = Some(
+                    self.form
+                        .cents(TARGET)
+                        .and_then(|target| donate::best_fund(db, target, self.today))
+                        .map_err(|e| format!("{e:#}")),
+                );
+            }
+            let shares = match &self.best {
+                Some(Ok(BestFund {
+                    choice: Choice::Best { shares, .. },
+                    ..
+                })) => shares.to_string(),
+                _ => String::new(),
+            };
+            self.form.set(SHARES, shares);
+            return;
+        }
         let shares = (|| -> Result<Shares> {
             let ticker = self.form.ticker(TICKER)?;
             let target = self.form.cents(TARGET)?;
@@ -78,8 +104,7 @@ impl PlanForm {
 
     fn refresh(&mut self, db: &Db) {
         self.name = self
-            .form
-            .ticker(TICKER)
+            .ticker()
             .and_then(|ticker| Ok(db.fund_names()?.remove(&ticker)))
             .unwrap_or_default();
         if self.form.text(SHARES).trim().is_empty() {
@@ -92,11 +117,67 @@ impl PlanForm {
             .map_err(|e| format!("{e:#}"));
     }
 
-    /// The fund's name, then the preview.
+    /// The fund chosen, or else its name; the preview; then the funds that
+    /// could not be weighed.
     pub(super) fn notes(&self) -> Vec<String> {
-        let mut notes: Vec<String> = self.name.iter().cloned().collect();
-        notes.extend(self.preview_notes());
+        let best = match &self.best {
+            None => {
+                let mut notes: Vec<String> = self.name.iter().cloned().collect();
+                notes.extend(self.preview_notes());
+                return notes;
+            }
+            Some(Err(e)) => return vec![e.clone()],
+            Some(Ok(best)) => best,
+        };
+        let mut notes = match &best.choice {
+            Choice::Best { ticker, .. } => {
+                let mut notes = vec![match &self.name {
+                    Some(name) => format!("Best: {ticker} ({name})"),
+                    None => format!("Best: {ticker}"),
+                }];
+                notes.extend(self.preview_notes());
+                notes
+            }
+            Choice::NoneCovers { .. } => vec![self.none_covers()],
+        };
+        notes.extend(best.unpriced.iter().map(|t| format!("{t} has no price")));
         notes
+    }
+
+    fn none_covers(&self) -> String {
+        let target = self.form.cents(TARGET).map(|c| c.usd()).unwrap_or_default();
+        match &self.best {
+            Some(Ok(BestFund {
+                choice:
+                    Choice::NoneCovers {
+                        closest: Some((ticker, value)),
+                    },
+                ..
+            })) => format!(
+                "No one fund covers {target}; {ticker} comes closest at {}",
+                value.usd()
+            ),
+            _ => format!("No one fund covers {target}"),
+        }
+    }
+
+    /// The ticker typed, or the one chosen while the field is blank.
+    fn ticker(&self) -> Result<String> {
+        match &self.best {
+            Some(Ok(BestFund {
+                choice: Choice::Best { ticker, .. },
+                ..
+            })) => Ok(ticker.clone()),
+            Some(Ok(_)) => bail!("{}", self.none_covers()),
+            Some(Err(e)) => bail!("{e}"),
+            // A blank ticker asks for the fund to be chosen, so what is
+            // missing is the target it is chosen for.
+            None if self.form.text(TICKER).trim().is_empty() => {
+                self.form.cents(TARGET)?;
+                bail!("a target is needed to choose the fund")
+            }
+            None => self.form.ticker(TICKER),
+        }
     }
 
     fn preview_notes(&self) -> Vec<String> {
@@ -131,7 +212,7 @@ impl PlanForm {
     }
 
     pub(super) fn parsed(&self) -> Result<(String, Shares)> {
-        Ok((self.form.ticker(TICKER)?, self.form.shares(SHARES)?))
+        Ok((self.ticker()?, self.form.shares(SHARES)?))
     }
 }
 
@@ -144,6 +225,100 @@ mod tests {
         for c in text.chars() {
             p.on_key(key(KeyCode::Char(c)), db);
         }
+    }
+
+    /// A plan form on a blank ticker, focused on the target.
+    fn blank(db: &Db) -> PlanForm {
+        let mut p = PlanForm::new(db, "TDF45", today());
+        p.on_key(shift(KeyCode::BackTab), db);
+        p.on_key(ctrl('u'), db);
+        p.on_key(key(KeyCode::Tab), db);
+        p
+    }
+
+    #[test]
+    fn a_blank_ticker_chooses_the_best_fund_and_fills_its_shares() {
+        let db = fixture_db();
+        let mut p = blank(&db);
+        type_into(&mut p, &db, "620");
+        assert_eq!(p.form.text(SHARES), "12.000");
+        let notes = p.notes();
+        assert_eq!(notes[0], "Best: TDF45");
+        let all = notes.join("\n");
+        assert!(all.contains("2 lots"), "{all}");
+        assert!(all.contains("USM has no price"), "{all}");
+        assert_eq!(
+            p.parsed().unwrap(),
+            ("TDF45".to_string(), Shares::whole(12))
+        );
+    }
+
+    #[test]
+    fn a_named_best_fund_shows_its_name() {
+        let db = fixture_db();
+        db.set_fund_name("TDF45", "Target date 2045").unwrap();
+        let mut p = blank(&db);
+        type_into(&mut p, &db, "620");
+        assert_eq!(p.notes()[0], "Best: TDF45 (Target date 2045)");
+    }
+
+    #[test]
+    fn a_target_no_one_fund_covers_says_so_and_cannot_be_saved() {
+        let db = fixture_db();
+        let mut p = blank(&db);
+        type_into(&mut p, &db, "2000");
+        let all = p.notes().join("\n");
+        assert!(
+            all.contains("No one fund covers $2,000.00; TDF45 comes closest at $1,000.00"),
+            "{all}"
+        );
+        assert_eq!(p.form.text(SHARES), "");
+        assert!(p.parsed().is_err());
+    }
+
+    #[test]
+    fn a_blank_ticker_with_an_unreadable_target_blames_the_target() {
+        let db = fixture_db();
+        let mut p = blank(&db);
+        type_into(&mut p, &db, "6x0");
+        let err = format!("{:#}", p.parsed().unwrap_err());
+        assert!(err.starts_with("Target $"), "{err}");
+        assert_eq!(p.notes(), [err]);
+    }
+
+    #[test]
+    fn a_blank_ticker_with_no_target_asks_for_the_target() {
+        let db = fixture_db();
+        let p = blank(&db);
+        let err = format!("{:#}", p.parsed().unwrap_err());
+        assert!(err.starts_with("Target $"), "{err}");
+        assert!(p.notes().is_empty(), "{:?}", p.notes());
+    }
+
+    #[test]
+    fn typing_a_ticker_after_a_best_choice_drops_the_best_note() {
+        let db = fixture_db();
+        let mut p = blank(&db);
+        type_into(&mut p, &db, "620");
+        p.on_key(shift(KeyCode::BackTab), &db);
+        type_into(&mut p, &db, "TDF45");
+        assert!(
+            !p.notes().iter().any(|n| n.starts_with("Best:")),
+            "{:?}",
+            p.notes()
+        );
+        assert_eq!(p.form.text(SHARES), "12.000");
+    }
+
+    #[test]
+    fn clearing_the_ticker_again_resumes_choosing_the_fund() {
+        let db = fixture_db();
+        let mut p = PlanForm::new(&db, "TDF45", today());
+        type_into(&mut p, &db, "620");
+        p.on_key(shift(KeyCode::BackTab), &db);
+        p.on_key(ctrl('u'), &db);
+        assert_eq!(p.notes()[0], "Best: TDF45");
+        assert_eq!(p.form.text(SHARES), "12.000");
     }
 
     #[test]

@@ -2,6 +2,7 @@
 //! what the selection proposes given what other donations already hold, and
 //! the manual picks a re-run keeps.
 
+use crate::calc::best::{self, Choice, Fund};
 use crate::calc::gain::{self, Part, Totals, Valuation};
 use crate::calc::select::{self, Pick, Selection};
 use crate::calc::term::is_long_term;
@@ -81,6 +82,40 @@ pub fn save_plan(db: &Db, ticker: &str, shares: Shares, today: NaiveDate) -> Res
         value: None,
     };
     db.write_donation(None, &input, &plan.selection.picks)
+}
+
+/// The fund a dollar target is best given from, and the held tickers with
+/// shares left that could not be weighed for want of a price.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BestFund {
+    pub choice: Choice,
+    /// Sorted.
+    pub unpriced: Vec<String>,
+}
+
+pub fn best_fund(db: &Db, target: Cents, today: NaiveDate) -> Result<BestFund> {
+    let prices = db.current_prices()?;
+    let mut tickers: Vec<String> = db.lots()?.into_iter().map(|l| l.ticker).collect();
+    tickers.sort();
+    tickers.dedup();
+    let mut funds = Vec::new();
+    let mut unpriced = Vec::new();
+    for ticker in tickers {
+        let candidates = db.candidates(&ticker, None)?;
+        match prices.get(&ticker) {
+            Some(p) => funds.push(Fund {
+                ticker,
+                price: p.price,
+                candidates,
+            }),
+            None if !candidates.is_empty() => unpriced.push(ticker),
+            None => {}
+        }
+    }
+    Ok(BestFund {
+        choice: best::best_fund(&funds, target, today),
+        unpriced,
+    })
 }
 
 /// Record a plan, or re-record a donation, as given, and say whether the
@@ -198,6 +233,32 @@ mod tests {
         ];
         db.set_price("TDF45", today(), Cents(5_000)).unwrap();
         (db, ids)
+    }
+
+    #[test]
+    fn the_best_fund_is_chosen_among_priced_tickers_and_the_unpriced_are_named() {
+        let (db, _) = fixture();
+        db.insert_lot(&NewLot {
+            ticker: "USM".into(),
+            bought: day(2020, 1, 10),
+            shares: Shares::whole(10),
+            price: Cents(9_000),
+        })
+        .unwrap();
+        let best = best_fund(&db, Cents(62_000), today()).unwrap();
+        let Choice::Best { ticker, shares, .. } = best.choice else {
+            panic!("no fund chosen: {best:?}");
+        };
+        assert_eq!((ticker.as_str(), shares), ("TDF45", Shares::whole(12)));
+        assert_eq!(best.unpriced, ["USM"]);
+    }
+
+    #[test]
+    fn shares_another_plan_holds_are_not_counted_again() {
+        let (db, _) = fixture();
+        save_plan(&db, "TDF45", Shares::whole(20), today()).unwrap();
+        let best = best_fund(&db, Cents(62_000), today()).unwrap();
+        assert!(matches!(best.choice, Choice::NoneCovers { .. }), "{best:?}");
     }
 
     #[test]
