@@ -103,7 +103,7 @@ mod tests {
     use crate::db::NewLot;
     use crate::money::Cents;
     use crate::shares::Shares;
-    use crate::tui::app::{App, Modal};
+    use crate::tui::app::{App, FUND_NAME, Modal};
     use crate::tui::lots::tests::app_with_large_figures;
     use crate::tui::test_support::{app, ctrl, day, fixture_db, press, screen, today, type_text};
     use jluszcz_finance_utils::tui::app::App as _;
@@ -195,10 +195,11 @@ mod tests {
         assert!(line.contains("none yet") && line.contains('—'), "{line}");
     }
 
-    /// The Funds screen with the name form open on TDF45.
+    /// The Funds screen with the form open on TDF45, its name focused.
     fn naming(mut app: App) -> App {
         press(&mut app, KeyCode::Char('3'));
         press(&mut app, KeyCode::Char('e'));
+        press(&mut app, KeyCode::Tab);
         app
     }
 
@@ -224,10 +225,10 @@ mod tests {
     #[test]
     fn a_blank_name_clears_the_one_the_form_opened_with() {
         let mut app = naming(app_with_a_name());
-        let Some(Modal::FundName { form, .. }) = &app.modal else {
-            panic!("no name form");
+        let Some(Modal::Fund { form, .. }) = &app.modal else {
+            panic!("no fund form");
         };
-        assert_eq!(form.text(0), "Target date 2045");
+        assert_eq!(form.text(FUND_NAME), "Target date 2045");
         app.on_key(ctrl('u'));
         press(&mut app, KeyCode::Enter);
         assert!(app.modal.is_none());
@@ -241,10 +242,10 @@ mod tests {
         type_text(&mut app, &long);
         press(&mut app, KeyCode::Enter);
         assert!(app.status.message().unwrap().error);
-        let Some(Modal::FundName { form, .. }) = &app.modal else {
+        let Some(Modal::Fund { form, .. }) = &app.modal else {
             panic!("the form closed");
         };
-        assert_eq!(form.text(0), long);
+        assert_eq!(form.text(FUND_NAME), long);
     }
 
     #[test]
@@ -258,30 +259,99 @@ mod tests {
     }
 
     #[test]
-    fn the_funds_footer_offers_the_name_key() {
+    fn the_funds_footer_offers_the_edit_key() {
         let mut app = app();
         press(&mut app, KeyCode::Char('3'));
         let text = screen(&mut app, 120, 20);
-        assert!(text.lines().last().unwrap().contains("e name"), "{text}");
+        assert!(text.lines().last().unwrap().contains("e edit"), "{text}");
     }
 
     #[test]
-    fn pricing_a_fund_moves_the_selection_to_the_next_one() {
+    fn pricing_a_fund_opens_the_next_one_until_the_last() {
         let mut app = app();
         press(&mut app, KeyCode::Char('3'));
-        press(&mut app, KeyCode::Char('p'));
+        press(&mut app, KeyCode::Char('e'));
         app.on_key(ctrl('u'));
         type_text(&mut app, "55");
         press(&mut app, KeyCode::Enter);
-        assert!(app.modal.is_none());
         let tdf = &app.funds_view.rows[0];
         assert_eq!(tdf.price.as_ref().unwrap().price, Cents(5_500));
         assert_eq!(app.funds_view.selected().unwrap().ticker, "USM");
-        press(&mut app, KeyCode::Char('p'));
+        assert!(matches!(&app.modal, Some(Modal::Fund { ticker, .. }) if ticker == "USM"));
+        let said = &app.status.message().unwrap().text;
+        assert!(said.starts_with("TDF45 is"), "{said}");
         type_text(&mut app, "95");
         press(&mut app, KeyCode::Enter);
+        assert!(app.modal.is_none());
         let usm = app.funds_view.selected().unwrap();
         assert_eq!(usm.ticker, "USM");
         assert_eq!(usm.price.as_ref().unwrap().date, today());
+    }
+
+    #[test]
+    fn one_form_saves_both_the_price_and_the_name() {
+        let mut app = app();
+        press(&mut app, KeyCode::Char('3'));
+        press(&mut app, KeyCode::Char('e'));
+        app.on_key(ctrl('u'));
+        type_text(&mut app, "55");
+        press(&mut app, KeyCode::Tab);
+        type_text(&mut app, "Target date 2045");
+        press(&mut app, KeyCode::Enter);
+        let tdf = &app.funds_view.rows[0];
+        assert_eq!(tdf.price.as_ref().unwrap().price, Cents(5_500));
+        assert_eq!(tdf.name.as_deref(), Some("Target date 2045"));
+    }
+
+    /// TDF45 priced on 2026-06-01, opened the next day.
+    fn app_the_next_day() -> App {
+        App::new(fixture_db(), day(2026, 6, 2)).unwrap()
+    }
+
+    #[test]
+    fn a_new_name_alone_leaves_the_prices_date() {
+        let mut app = naming(app_the_next_day());
+        type_text(&mut app, "Target date 2045");
+        press(&mut app, KeyCode::Enter);
+        assert!(app.modal.is_none());
+        let tdf = app.funds_view.selected().unwrap();
+        assert_eq!(tdf.name.as_deref(), Some("Target date 2045"));
+        assert_eq!(tdf.price.as_ref().unwrap().date, today());
+    }
+
+    #[test]
+    fn saving_with_nothing_changed_confirms_the_price_as_todays() {
+        let mut app = naming(app_the_next_day());
+        press(&mut app, KeyCode::Enter);
+        let price = app.funds_view.rows[0].price.as_ref().unwrap();
+        assert_eq!((price.price, price.date), (Cents(5_000), day(2026, 6, 2)));
+        assert_eq!(app.funds_view.selected().unwrap().ticker, "USM");
+    }
+
+    #[test]
+    fn a_fund_with_no_price_can_be_named_without_one() {
+        let mut app = app();
+        press(&mut app, KeyCode::Char('3'));
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Char('e'));
+        press(&mut app, KeyCode::Tab);
+        type_text(&mut app, "US total market");
+        press(&mut app, KeyCode::Enter);
+        assert!(app.modal.is_none());
+        let usm = app.funds_view.selected().unwrap();
+        assert_eq!(usm.name.as_deref(), Some("US total market"));
+        assert!(usm.price.is_none());
+    }
+
+    #[test]
+    fn a_price_that_does_not_parse_saves_neither_field() {
+        let mut app = naming(app());
+        type_text(&mut app, "Target date 2045");
+        press(&mut app, KeyCode::BackTab);
+        app.on_key(ctrl('u'));
+        press(&mut app, KeyCode::Enter);
+        assert!(app.status.message().unwrap().error);
+        assert!(matches!(app.modal, Some(Modal::Fund { .. })));
+        assert!(app.db.fund_names().unwrap().is_empty());
     }
 }

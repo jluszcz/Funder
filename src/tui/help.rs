@@ -84,14 +84,9 @@ pub(super) const FUNDS: &[Entry] = &[
     Entry::hidden("PgUp/PgDn", "Move the selection a screenful"),
     Entry::hidden("Home/End", "Select the first or last fund"),
     Entry::own(
-        "p",
-        "price",
-        "Set today's price for the selected fund, then select the next one",
-    ),
-    Entry::own(
         "e",
-        "name",
-        "Name the selected fund; a blank name clears it",
+        "edit",
+        "Edit the price (dated today, then opens the next fund) or just the name (blank clears it; date stays)",
     ),
 ];
 
@@ -190,9 +185,13 @@ mod tests {
     }
 
     #[test]
-    fn the_same_action_uses_the_same_key_on_both_screens() {
-        for (key, word) in [("e", "edit"), ("d", "delete")] {
-            for table in [LOTS, DONATIONS] {
+    fn the_same_action_uses_the_same_key_on_every_screen() {
+        let screens: [(&str, &str, &[&[Entry]]); 2] = [
+            ("e", "edit", &[LOTS, DONATIONS, FUNDS]),
+            ("d", "delete", &[LOTS, DONATIONS]),
+        ];
+        for (key, word, tables) in screens {
+            for table in tables {
                 let entry = table.iter().find(|e| e.key == key).unwrap();
                 assert_eq!(
                     entry.label,

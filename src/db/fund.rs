@@ -3,7 +3,9 @@
 
 use super::Db;
 use crate::fund;
+use crate::money::Cents;
 use anyhow::Result;
+use chrono::NaiveDate;
 use rusqlite::params;
 use std::collections::BTreeMap;
 
@@ -21,6 +23,23 @@ impl Db {
                 .execute("DELETE FROM fund WHERE ticker = ?1", params![ticker])?,
         };
         Ok(())
+    }
+
+    /// Names the fund as [`Db::set_fund_name`] does and, given a price, sets it
+    /// for its day: both or neither.
+    pub fn save_fund(
+        &self,
+        ticker: &str,
+        name: &str,
+        price: Option<(NaiveDate, Cents)>,
+    ) -> Result<()> {
+        self.transaction(|_| {
+            self.set_fund_name(ticker, name)?;
+            if let Some((date, price)) = price {
+                self.set_price(ticker, date, price)?;
+            }
+            Ok(())
+        })
     }
 
     /// Names each fund that has no name, all or none, and returns how many
@@ -54,6 +73,8 @@ impl Db {
 #[cfg(test)]
 mod tests {
     use crate::db::open_in_memory;
+    use crate::money::Cents;
+    use chrono::NaiveDate;
     use std::collections::BTreeMap;
 
     #[test]
@@ -70,6 +91,16 @@ mod tests {
         db.set_fund_name("TDF45", "Target date 2045").unwrap();
         db.set_fund_name("TDF45", " ").unwrap();
         assert!(db.fund_names().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_refused_price_leaves_the_name_as_it_was() {
+        let db = open_in_memory().unwrap();
+        db.set_fund_name("TDF45", "Target date 2045").unwrap();
+        let day = NaiveDate::from_ymd_opt(2026, 6, 1).unwrap();
+        let saved = db.save_fund("TDF45", "A fund", Some((day, Cents(0))));
+        assert!(saved.is_err());
+        assert_eq!(db.fund_names().unwrap()["TDF45"], "Target date 2045");
     }
 
     #[test]
