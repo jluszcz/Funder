@@ -22,13 +22,28 @@ use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Constraint, Layout};
 use ratatui::style::{Color, Style};
-use ratatui::widgets::{Block, Paragraph};
+use ratatui::widgets::{Block, Paragraph, Tabs};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub(super) enum Screen {
     Lots,
     Donations,
     Funds,
+}
+
+impl Screen {
+    /// In tab order, which is declaration order: `render` selects the tab by
+    /// the screen's discriminant.
+    const ALL: [Screen; 3] = [Screen::Lots, Screen::Donations, Screen::Funds];
+
+    /// The tab's text, led by the key that opens the screen.
+    fn tab_label(self) -> &'static str {
+        match self {
+            Screen::Lots => "1 Lots",
+            Screen::Donations => "2 Donations",
+            Screen::Funds => "3 Funds",
+        }
+    }
 }
 
 pub(super) enum Modal {
@@ -545,29 +560,38 @@ impl App {
         self.modal.is_none() && self.screen == Screen::Lots && self.lots_view.is_searching()
     }
 
+    /// The status line, or the keys of whatever is taking them.
     fn footer(&self) -> Paragraph<'static> {
         match self.status.message() {
             Some(s) if s.error => Paragraph::new(s.text.clone()).style(Style::new().fg(Color::Red)),
             Some(s) => Paragraph::new(s.text.clone()),
             None => {
-                let mut items = help::footer_items(&self.footer_tables());
-                if !self.help
-                    && self.modal.is_none()
-                    && self.screen == Screen::Lots
-                    && !self.is_searching_lots()
-                {
-                    // `s` sits between the screen's keys and the global ones.
-                    let at = help::footer_items(&[help::LOTS]).len();
-                    items.splice(at..at, lots::toggle_item(&self.lots_view));
+                let mut items = help::footer_items(&[self.footer_table()]);
+                if self.answers_global_keys() && self.screen == Screen::Lots {
+                    items.extend(lots::toggle_item(&self.lots_view));
                 }
-                Paragraph::new(items.join("  "))
+                Paragraph::new(items.join(help::SEPARATOR))
             }
         }
     }
 
-    fn footer_tables(&self) -> Vec<&'static [Entry]> {
+    /// The app-wide keys for the footer's right edge; empty where they do not
+    /// answer, and while a status message has the line.
+    fn global_footer(&self) -> String {
+        if self.status.message().is_none() && self.answers_global_keys() {
+            help::footer_items(&[help::GLOBAL]).join(help::SEPARATOR)
+        } else {
+            String::new()
+        }
+    }
+
+    fn answers_global_keys(&self) -> bool {
+        !self.help && self.modal.is_none() && !self.is_searching_lots()
+    }
+
+    fn footer_table(&self) -> &'static [Entry] {
         if self.help {
-            return vec![help::HELP];
+            return help::HELP;
         }
         match (&self.modal, self.screen) {
             (
@@ -579,13 +603,13 @@ impl App {
                     | Modal::Record { .. },
                 ),
                 _,
-            ) => vec![help::FORM],
-            (Some(Modal::Override(_)), _) => vec![help::OVERRIDE],
-            (Some(Modal::DeleteLot(_) | Modal::DeleteDonation(_)), _) => vec![help::CONFIRM],
-            (None, Screen::Lots) if self.lots_view.is_searching() => vec![help::SEARCH],
-            (None, Screen::Lots) => vec![help::LOTS, help::GLOBAL],
-            (None, Screen::Donations) => vec![help::DONATIONS, help::GLOBAL],
-            (None, Screen::Funds) => vec![help::FUNDS, help::GLOBAL],
+            ) => help::FORM,
+            (Some(Modal::Override(_)), _) => help::OVERRIDE,
+            (Some(Modal::DeleteLot(_) | Modal::DeleteDonation(_)), _) => help::CONFIRM,
+            (None, Screen::Lots) if self.lots_view.is_searching() => help::SEARCH,
+            (None, Screen::Lots) => help::LOTS,
+            (None, Screen::Donations) => help::DONATIONS,
+            (None, Screen::Funds) => help::FUNDS,
         }
     }
 
@@ -642,8 +666,18 @@ impl jluszcz_finance_utils::tui::app::App for App {
     }
 
     fn render(&mut self, frame: &mut Frame) {
-        let [body, footer] =
-            Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(frame.area());
+        let [tab_area, body, footer] = Layout::vertical([
+            Constraint::Length(1),
+            Constraint::Min(0),
+            Constraint::Length(1),
+        ])
+        .areas(frame.area());
+        frame.render_widget(
+            Tabs::new(Screen::ALL.map(Screen::tab_label))
+                .select(self.screen as usize)
+                .divider("│"),
+            tab_area,
+        );
         let block = Block::bordered().title(self.title());
         let inner = block.inner(body);
         frame.render_widget(block, body);
@@ -689,7 +723,19 @@ impl jluszcz_finance_utils::tui::app::App for App {
         if self.help {
             help::render(frame, body, &self.help_topics());
         }
-        frame.render_widget(self.footer(), footer);
+        // The app-wide keys get exactly their width and a gap before it, so a
+        // narrow terminal cuts off the screen's last keys rather than `q quit`,
+        // and a cut key never runs into `1-3`.
+        let global = self.global_footer();
+        let gap = if global.is_empty() { 0 } else { 2 };
+        let [keys, _, app_wide] = Layout::horizontal([
+            Constraint::Min(0),
+            Constraint::Length(gap),
+            Constraint::Length(global.chars().count() as u16),
+        ])
+        .areas(footer);
+        frame.render_widget(self.footer(), keys);
+        frame.render_widget(Paragraph::new(global), app_wide);
     }
 }
 
@@ -757,7 +803,7 @@ mod tests {
         assert!(!text.contains("2020-01-10"), "{text}");
         let footer = text.lines().last().unwrap();
         assert!(
-            footer.contains("d delete  / search  s show (1)  1 lots"),
+            footer.contains("d delete · / search · s show (1)  "),
             "{footer}"
         );
         press(&mut app, KeyCode::Char('3'));
@@ -1003,6 +1049,73 @@ mod tests {
         assert!(footer.contains("a add"), "{footer}");
         assert!(!footer.contains("p price"), "{footer}");
         assert!(!footer.contains("s show"), "{footer}");
+    }
+
+    #[test]
+    fn the_tab_bar_names_every_screen_and_highlights_the_open_one() {
+        use ratatui::style::Modifier;
+        use ratatui::{Terminal, backend::TestBackend};
+        let mut app = app();
+        for (key, open) in [('1', "1 Lots"), ('2', "2 Donations"), ('3', "3 Funds")] {
+            press(&mut app, KeyCode::Char(key));
+            let mut terminal = Terminal::new(TestBackend::new(60, 20)).unwrap();
+            terminal.draw(|frame| app.render(frame)).unwrap();
+            let buffer = terminal.backend().buffer();
+            let bar: String = (0..60).map(|x| buffer[(x, 0)].symbol()).collect();
+            assert_eq!(bar.trim(), "1 Lots │ 2 Donations │ 3 Funds");
+            let highlighted: String = (0..60)
+                .filter(|&x| buffer[(x, 0)].modifier.contains(Modifier::REVERSED))
+                .map(|x| buffer[(x, 0)].symbol())
+                .collect();
+            assert_eq!(highlighted, open);
+        }
+    }
+
+    #[test]
+    fn the_app_wide_keys_sit_at_the_footers_right_edge_on_every_screen() {
+        let mut app = app();
+        for key in ['1', '2', '3'] {
+            press(&mut app, KeyCode::Char(key));
+            for width in [120, 60] {
+                let text = screen(&mut app, width, 20);
+                let footer = text.lines().last().unwrap();
+                assert!(
+                    footer.ends_with("1-3 screens · ? help · q quit"),
+                    "{footer}"
+                );
+                assert_eq!(footer.chars().count(), usize::from(width), "{footer}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_footer_too_long_for_the_terminal_keeps_a_gap_before_the_app_wide_keys() {
+        let mut app = on_donations(app());
+        for width in 60..=90 {
+            let text = screen(&mut app, width, 20);
+            let footer = text.lines().last().unwrap();
+            assert!(footer.contains("  1-3 screens"), "{width}: {footer}");
+        }
+    }
+
+    #[test]
+    fn the_app_wide_keys_are_left_out_where_they_do_not_answer() {
+        for key in ['a', '/', '?'] {
+            let mut app = app();
+            press(&mut app, KeyCode::Char(key));
+            let text = screen(&mut app, 120, 20);
+            let footer = text.lines().last().unwrap();
+            assert!(footer.contains("Esc"), "{footer}");
+            assert!(!footer.contains("q quit"), "{footer}");
+        }
+    }
+
+    #[test]
+    fn a_status_message_takes_the_whole_footer() {
+        let mut app = app();
+        app.error("no such lot".to_string());
+        let text = screen(&mut app, 120, 20);
+        assert_eq!(text.lines().last().unwrap().trim_end(), "no such lot");
     }
 
     fn on_donations(mut app: App) -> App {
