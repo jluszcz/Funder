@@ -58,8 +58,15 @@ pub struct Report {
 
 const TRANSFER: &str = "Transfer (outgoing)";
 
-/// The columns a purchase is read from, located by name in the header row.
-pub const COLUMNS: [&str; 5] = ["Trade date", "Symbol", "Type", "Quantity", "Price"];
+/// The columns a purchase is read from, located by name in the header row;
+/// each lists the names the brokerage has printed it under.
+pub const COLUMNS: [&[&str]; 5] = [
+    &["Trade date"],
+    &["Symbol"],
+    &["Transaction type", "Type"],
+    &["Quantity"],
+    &["Price"],
+];
 
 /// The column a fund's name is read from, when the report has it.
 const NAME: &str = "Name";
@@ -171,7 +178,7 @@ fn column(header: &[Cell], name: &str) -> Option<usize> {
 }
 
 fn columns(header: &[Cell]) -> Option<[usize; 5]> {
-    let find = |name| column(header, name);
+    let find = |names: &[&str]| names.iter().find_map(|name| column(header, name));
     Some([
         find(COLUMNS[0])?,
         find(COLUMNS[1])?,
@@ -514,6 +521,21 @@ mod tests {
         g[3][7] = Cell::Number(45.5);
         let p = &parse(&g, 0).unwrap().unwrap().purchases[0];
         assert_eq!((p.shares, p.price), (Shares(9_500), Cents(4_550)));
+    }
+
+    #[test]
+    fn a_report_headed_transaction_type_with_numeric_cells_is_read() {
+        let mut g = grid();
+        g[2][4] = text("Transaction type");
+        g[3][6] = Cell::Number(24.125);
+        g[3][7] = Cell::Number(35.07);
+        g[8][6] = Cell::Number(-5.0);
+        g[8][7] = Cell::Empty;
+        let r = parse(&g, 0).unwrap().unwrap();
+        let p = &r.purchases[0];
+        assert_eq!((p.shares, p.price), (Shares(24_125), Cents(3_507)));
+        assert_eq!(r.purchases.len(), 3);
+        assert_eq!(r.transfers[0].shares, Shares::whole(5));
     }
 
     #[test]

@@ -44,7 +44,7 @@ pub fn read(path: &Path) -> Result<Report> {
     bail!(
         "no sheet in {} has a header with {}",
         path.display(),
-        report::COLUMNS.join(", ")
+        report::COLUMNS.map(|names| names.join(" or ")).join(", ")
     )
 }
 
