@@ -25,16 +25,13 @@ impl Db {
     /// Run `f` inside one transaction, committing only if it returns `Ok`.
     /// Not reentrant: nothing reachable from `f` may call it again.
     fn transaction<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
-        let tx = self.conn.unchecked_transaction()?;
-        let value = f(&tx)?;
-        tx.commit()?;
-        Ok(value)
+        sqlite::transaction(&self.conn, f)
     }
 
     /// Whether this connection has inserted, updated or deleted a row. It
     /// counts this run only.
     pub fn wrote_rows(&self) -> bool {
-        self.conn.total_changes() > 0
+        sqlite::wrote_rows(&self.conn)
     }
 }
 
