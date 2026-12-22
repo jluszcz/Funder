@@ -65,8 +65,7 @@ messages, or PR text. Fixtures use the tickers `TDF45`, `TDF35`, and `USM` and r
 
 Backups go through `jluszcz_finance_utils::backup` (its AGENTS.md holds the invariants). `lib.rs`'s
 `BACKUP` names the app, and `db::snapshot` is the snapshot, which keeps `rusqlite` in `src/db/`.
-`funder.tf`'s IAM policy must allow `PutObject` only with `If-None-Match` present, and its
-`<bucket arn>/*` must match the crate's un-prefixed keys.
+The bucket and upload identity come from the same repository's `terraform/backup` module, pinned by tag.
 
 ## Testing conventions
 
