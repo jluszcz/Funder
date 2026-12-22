@@ -2,26 +2,21 @@
 //! that move between and edit them, and how one is drawn.
 
 use super::centered;
-use super::text::{TextBuffer, edit_key, is_bare};
+use super::text::TextBuffer;
 use crate::money::Cents;
 use crate::shares::Shares;
 use crate::ticker;
 use anyhow::{Context, Result};
 use chrono::NaiveDate;
-use jluszcz_finance_utils::tui::date::{self, Step, iso};
+use jluszcz_finance_utils::tui::date::{self, iso};
+pub(super) use jluszcz_finance_utils::tui::form::Outcome;
+use jluszcz_finance_utils::tui::form::{date_key, normalize_date, text_key};
 use jluszcz_finance_utils::tui::step_index;
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Clear, Paragraph};
-
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub(super) enum Outcome {
-    Continue,
-    Submit,
-    Cancel,
-}
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 enum Kind {
@@ -88,23 +83,11 @@ impl Form {
             }
             _ => {}
         }
-        let today = self.today;
         let field = &mut self.fields[self.focus];
-        if field.kind == Kind::Date
-            && let Some(step) = Step::from_key(key)
-        {
-            if let Some(next) = date::stepped(field.text.value(), today, step) {
-                field.text.set(next);
-            }
-            return Outcome::Continue;
-        }
-        match key.code {
-            KeyCode::Left if is_bare(key) => field.text.step(-1),
-            KeyCode::Right if is_bare(key) => field.text.step(1),
-            _ => {
-                edit_key(&mut field.text, key);
-            }
-        }
+        match field.kind {
+            Kind::Date => date_key(&mut field.text, key, self.today),
+            Kind::Text => text_key(&mut field.text, key),
+        };
         Outcome::Continue
     }
 
@@ -145,10 +128,8 @@ impl Form {
     /// Show each date in ISO form once it parses; leave text that does not.
     fn normalize(&mut self) {
         for f in &mut self.fields {
-            if f.kind == Kind::Date
-                && let Some(text) = date::normalized(f.text.value(), self.today)
-            {
-                f.text.set(text);
+            if f.kind == Kind::Date {
+                normalize_date(&mut f.text, self.today);
             }
         }
     }

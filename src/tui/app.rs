@@ -18,11 +18,11 @@ use crate::summary::{self, DonationRow, LotRow};
 use anyhow::{Result, ensure};
 use chrono::NaiveDate;
 use jluszcz_finance_utils::tui::help::Entry;
+use jluszcz_finance_utils::tui::is_yes;
 use jluszcz_finance_utils::tui::status::StatusLine;
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Constraint, Layout};
-use ratatui::style::{Color, Style};
 use ratatui::widgets::{Block, Paragraph, Tabs};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -130,7 +130,7 @@ impl App {
 
     fn dispatch(&mut self, key: KeyEvent) -> Result<()> {
         if self.help {
-            if matches!(key.code, KeyCode::Esc | KeyCode::Char('?') | KeyCode::F(1)) {
+            if help::closes(key) {
                 self.help = false;
             }
             return Ok(());
@@ -145,7 +145,7 @@ impl App {
             }
             return Ok(());
         }
-        if key.code == KeyCode::F(1) || (key.code == KeyCode::Char('?') && is_bare(key)) {
+        if help::opens(key) {
             self.help = true;
             return Ok(());
         }
@@ -570,17 +570,13 @@ impl App {
 
     /// The status line, or the keys of whatever is taking them.
     fn footer(&self) -> Paragraph<'static> {
-        match self.status.message() {
-            Some(s) if s.error => Paragraph::new(s.text.clone()).style(Style::new().fg(Color::Red)),
-            Some(s) => Paragraph::new(s.text.clone()),
-            None => {
-                let mut items = help::footer_items(&[self.footer_table()]);
-                if self.answers_global_keys() && self.screen == Screen::Lots {
-                    items.extend(lots::toggle_item(&self.lots_view));
-                }
-                Paragraph::new(items.join(help::SEPARATOR))
+        self.status.paragraph().unwrap_or_else(|| {
+            let mut items = help::footer_items(&[self.footer_table()]);
+            if self.answers_global_keys() && self.screen == Screen::Lots {
+                items.extend(lots::toggle_item(&self.lots_view));
             }
-        }
+            Paragraph::new(items.join(help::SEPARATOR))
+        })
     }
 
     /// The app-wide keys for the footer's right edge; empty where they do not
@@ -752,10 +748,6 @@ fn lot_form(
         ],
         today,
     )
-}
-
-fn is_yes(key: KeyEvent) -> bool {
-    key.code == KeyCode::Char('y') && is_bare(key)
 }
 
 #[cfg(test)]

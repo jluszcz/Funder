@@ -1679,7 +1679,7 @@ checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
 [[package]]
 name = "jluszcz_finance_utils"
 version = "0.1.0"
-source = "git+https://github.com/jluszcz/finance-utils#bf9cb40572931539c0a1ebe06f0d1b06f023f87c"
+source = "git+https://github.com/jluszcz/finance-utils#70367653a1468df052a5ad327ef163ab585b9c39"
 dependencies = [
  "anyhow",
  "aws-config",

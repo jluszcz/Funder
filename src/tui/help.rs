@@ -2,8 +2,8 @@
 //! footer cannot drift from the panel that explains it.
 
 use jluszcz_finance_utils::tui::help::Entry;
-pub(super) use jluszcz_finance_utils::tui::help::footer_items;
 pub(super) use jluszcz_finance_utils::tui::help::render_panel as render;
+pub(super) use jluszcz_finance_utils::tui::help::{closes, footer_items, opens};
 
 /// What separates one footer item from the next.
 pub(super) const SEPARATOR: &str = " · ";
