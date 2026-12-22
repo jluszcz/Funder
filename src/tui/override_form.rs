@@ -3,7 +3,7 @@
 
 use super::cursor::{Cursor, Scroll, Viewport, scroll_key};
 use super::form::Outcome;
-use super::text::{Edit, TextBuffer, edit_key, is_bare};
+use super::text::{Edit, TextBuffer, is_bare};
 use super::{centered, viewport};
 use crate::calc::select::{Candidate, Pick};
 use crate::calc::term::is_long_term;
@@ -13,6 +13,7 @@ use crate::id::DonationId;
 use crate::shares::Shares;
 use anyhow::{Context, Result, ensure};
 use jluszcz_finance_utils::impl_scroll;
+use jluszcz_finance_utils::tui::form::text_key;
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
@@ -102,30 +103,18 @@ impl OverrideForm {
             _ => {
                 let selected = self.selected_index();
                 if let Some(row) = self.rows.get_mut(selected) {
-                    match key.code {
-                        KeyCode::Left if is_bare(key) => {
-                            row.text.step(-1);
+                    if self.fresh && matches!(key.code, KeyCode::Char(_)) && is_bare(key) {
+                        row.text.clear();
+                    }
+                    // A key the buffer ignores leaves the row as it was, so
+                    // the next character still replaces it.
+                    match text_key(&mut row.text, key) {
+                        Edit::Changed => {
+                            row.manual = true;
                             self.fresh = false;
                         }
-                        KeyCode::Right if is_bare(key) => {
-                            row.text.step(1);
-                            self.fresh = false;
-                        }
-                        _ => {
-                            if self.fresh && matches!(key.code, KeyCode::Char(_)) && is_bare(key) {
-                                row.text.clear();
-                            }
-                            // A key the buffer ignores leaves the row as it
-                            // was, so the next character still replaces it.
-                            match edit_key(&mut row.text, key) {
-                                Edit::Changed => {
-                                    row.manual = true;
-                                    self.fresh = false;
-                                }
-                                Edit::Moved => self.fresh = false,
-                                Edit::Ignored => {}
-                            }
-                        }
+                        Edit::Moved => self.fresh = false,
+                        Edit::Ignored => {}
                     }
                 }
             }
