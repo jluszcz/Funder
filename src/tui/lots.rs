@@ -15,6 +15,35 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
+use std::cmp::Reverse;
+
+/// The order the lots are drawn in.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Sort {
+    /// Oldest purchase first.
+    #[default]
+    Bought,
+    /// Largest gain in dollars first, then lots with no price, then used-up
+    /// ones.
+    Gain,
+}
+
+impl Sort {
+    /// The Lots title while this is the order.
+    pub(super) fn title(self) -> &'static str {
+        match self {
+            Sort::Bought => " Lots by date ",
+            Sort::Gain => " Lots by gain ",
+        }
+    }
+
+    fn next(self) -> Sort {
+        match self {
+            Sort::Bought => Sort::Gain,
+            Sort::Gain => Sort::Bought,
+        }
+    }
+}
 
 #[derive(Debug, Default)]
 pub(super) struct LotsView {
@@ -22,12 +51,13 @@ pub(super) struct LotsView {
     search: SearchBox,
     /// Whether lots with nothing left are shown; they are hidden by default.
     pub(super) show_all: bool,
+    pub(super) sort: Sort,
     /// How many lots have nothing left, whether shown or not.
     pub(super) used_up: usize,
-    /// Every lot, as the database holds them.
+    /// Every lot, as the database holds them: by purchase date.
     held: Vec<LotRow>,
     /// What is drawn: `held` less the lots `show_all` hides and the search
-    /// does not match.
+    /// does not match, in the order of `sort`.
     pub(super) rows: Vec<LotRow>,
 }
 
@@ -36,6 +66,12 @@ impl LotsView {
     pub(super) fn load(&mut self, held: Vec<LotRow>) {
         self.used_up = held.iter().filter(|r| r.left <= Shares::ZERO).count();
         self.held = held;
+        self.refilter();
+    }
+
+    /// Change to the next sort, keeping the selection on its lot.
+    pub(super) fn cycle_sort(&mut self) {
+        self.sort = self.sort.next();
         self.refilter();
     }
 
@@ -88,16 +124,25 @@ impl Search for LotsView {
             })
             .cloned()
             .collect();
+        match self.sort {
+            Sort::Bought => {}
+            // Stable, so equal gains stay in purchase order. `None` is the
+            // least `Option`, so reversed it follows every gain; a used-up
+            // lot's gain is zero, which would otherwise rank it above a loss.
+            Sort::Gain => self
+                .rows
+                .sort_by_key(|r| Reverse((r.left > Shares::ZERO, r.gain))),
+        }
         self.cursor.clamp(self.rows.len());
-        // A lot dropped above the selected one would otherwise shift the
-        // selection onto its neighbour.
+        // A lot dropped or moved above the selected one would otherwise shift
+        // the selection onto its neighbour.
         if let Some(id) = selected {
             self.select(id);
         }
     }
 }
 
-/// The footer's item for `s`, counting the lots it would show or hide;
+/// The footer's item for `h`, counting the lots it would show or hide;
 /// none when no lot has nothing left.
 pub(super) fn toggle_item(view: &LotsView) -> Option<String> {
     let word = if view.show_all { "hide" } else { "show" };
@@ -170,7 +215,7 @@ pub(super) fn render(frame: &mut Frame, area: Rect, view: &LotsView) -> Viewport
         let empty = if !view.search().is_empty() {
             "No lot matches: Esc clears the search"
         } else if view.used_up > 0 {
-            "Every lot is used up: s shows them"
+            "Every lot is used up: h shows them"
         } else {
             "No lots yet: a adds one"
         };
@@ -283,6 +328,55 @@ pub(super) mod tests {
             .map(|r| r.lot.ticker.as_str())
             .collect();
         assert_eq!(tickers, ["USM"]);
+    }
+
+    /// The purchase dates shown, top to bottom.
+    fn bought(app: &App) -> Vec<String> {
+        let rows = &app.lots_view.rows;
+        rows.iter().map(|r| r.lot.bought.to_string()).collect()
+    }
+
+    #[test]
+    fn s_sorts_by_largest_gain_with_unpriced_lots_last_and_then_by_date_again() {
+        let db = fixture_db();
+        db.insert_lot(&NewLot {
+            ticker: "USM".into(),
+            bought: day(2019, 1, 10),
+            shares: Shares::whole(10),
+            price: Cents(9_000),
+        })
+        .unwrap();
+        let mut app = App::new(db, today()).unwrap();
+        let by_date = ["2019-01-10", "2020-01-10", "2021-01-10", "2026-03-01"];
+        assert_eq!(bought(&app), by_date);
+        assert!(screen(&mut app, 120, 20).contains(" Lots by date "));
+        press(&mut app, KeyCode::Char('s'));
+        assert_eq!(
+            bought(&app),
+            ["2021-01-10", "2020-01-10", "2019-01-10", "2026-03-01"]
+        );
+        assert!(screen(&mut app, 120, 20).contains(" Lots by gain "));
+        press(&mut app, KeyCode::Char('s'));
+        assert_eq!(bought(&app), by_date);
+    }
+
+    #[test]
+    fn changing_the_sort_keeps_the_selected_lot_selected() {
+        let mut app = app();
+        let id = app.lots_view.selected().unwrap().lot.id;
+        press(&mut app, KeyCode::Char('s'));
+        assert_eq!(app.lots_view.selected().unwrap().lot.id, id);
+        assert_eq!(app.lots_view.cursor.index(), 1);
+    }
+
+    #[test]
+    fn a_search_keeps_the_sort() {
+        let mut app = app();
+        press(&mut app, KeyCode::Char('s'));
+        press(&mut app, KeyCode::Char('/'));
+        type_text(&mut app, "TDF45");
+        assert_eq!(bought(&app), ["2021-01-10", "2020-01-10"]);
+        assert!(screen(&mut app, 120, 20).contains(" Lots by gain · /TDF45 "));
     }
 
     #[test]

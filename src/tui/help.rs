@@ -40,12 +40,17 @@ pub(super) const LOTS: &[Entry] = &[
         "Filter the lots by purchase date, ticker, or fund name as you type -- 2021-03 finds the lots bought that month. Enter keeps the filter and leaves the box; Esc clears it.",
     ),
     Entry::hidden("Esc", "Clear a kept search"),
+    Entry::own(
+        "s",
+        "sort",
+        "Sort by purchase date, oldest first, or by gain in dollars, largest first",
+    ),
     SHOW_ALL,
 ];
 
 /// The footer names this key itself, with the count of lots it shows or hides.
 pub(super) const SHOW_ALL: Entry =
-    Entry::hidden("s", "Show every lot, or hide again those with nothing left");
+    Entry::hidden("h", "Show every lot, or hide again those with nothing left");
 
 pub(super) const DONATIONS: &[Entry] = &[
     Entry::hidden("↑/↓", "Select a donation"),
