@@ -1,10 +1,10 @@
 //! The Funds screen: each ticker held, its name, its price, and its undonated shares
 //! valued at that price.
 
-use super::cursor::{Cursor, Scroll, Viewport};
+use super::cursor::{Cursor, Scroll, Viewport, viewport};
 use super::lots::{dollars, percent};
 use super::table::{self, Column};
-use super::{signed, viewport, visible_rows};
+use super::{signed, visible_rows};
 use crate::summary::TickerSummary;
 use jluszcz_finance_utils::impl_scroll;
 use ratatui::Frame;
