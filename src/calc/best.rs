@@ -5,8 +5,9 @@ use super::gain::{self, Part, Valuation};
 use super::plan_shares;
 use super::select::{self, Candidate};
 use crate::money::Cents;
-use crate::shares::Shares;
+use crate::shares::{SCALE, Shares};
 use chrono::NaiveDate;
+use std::cmp::Ordering;
 
 /// A priced fund and the lots a donation could draw on.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -18,8 +19,7 @@ pub struct Fund {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Choice {
-    /// The fund whose automatic selection covers the target with the most gain
-    /// per dollar given.
+    /// The fund [`best_fund`] ranks first of those that reach the target.
     Best {
         ticker: String,
         shares: Shares,
@@ -30,12 +30,50 @@ pub enum Choice {
     NoneCovers { closest: Option<(String, Cents)> },
 }
 
+/// How far past the target, as a percent of it, a plan may go and still
+/// compete on gain.
+const MAX_OVERSHOOT_PERCENT: i128 = 10;
+
+/// What a fund whose lots reach the target would give.
+struct Cover<'a> {
+    ticker: &'a str,
+    shares: Shares,
+    value: Cents,
+    gain: Cents,
+}
+
+impl Cover<'_> {
+    fn is_close(&self, target: Cents) -> bool {
+        i128::from(self.value.0) * 100 <= i128::from(target.0) * (100 + MAX_OVERSHOOT_PERCENT)
+    }
+
+    /// `Less` when this is the better choice.
+    fn compare(&self, other: &Cover, target: Cents) -> Ordering {
+        let close = self.is_close(target);
+        let by_value = if close {
+            Ordering::Equal
+        } else {
+            self.value.cmp(&other.value)
+        };
+        // `gain / value` against the other's, cross-multiplied.
+        let rate = i128::from(self.gain.0) * i128::from(other.value.0);
+        let other_rate = i128::from(other.gain.0) * i128::from(self.value.0);
+        other
+            .is_close(target)
+            .cmp(&close)
+            .then(by_value)
+            .then(other_rate.cmp(&rate))
+            .then(self.ticker.cmp(other.ticker))
+    }
+}
+
 /// The fund to give `target` from: of those whose long-term gaining lots
-/// reach it, the one removing the most gain per dollar given, so that a fund
-/// is not chosen for overshooting the target. Ties go to the first ticker, so
+/// reach it without going far past it, the one removing the most gain per
+/// dollar given. When every fund goes far past it, as when a share costs more
+/// than the target, the one giving the least. Ties go to the first ticker, so
 /// the choice does not move between runs.
 pub fn best_fund(funds: &[Fund], target: Cents, on: NaiveDate) -> Choice {
-    let mut best: Option<(&str, Shares, Cents, Cents)> = None;
+    let mut best: Option<Cover> = None;
     let mut closest: Option<(&str, Cents)> = None;
     for f in funds {
         let shares = plan_shares(target, f.price);
@@ -48,7 +86,7 @@ pub fn best_fund(funds: &[Fund], target: Cents, on: NaiveDate) -> Choice {
         // the whole share it was rounded up to.
         let shares = shares - selection.shortfall;
         let value = shares.at(f.price);
-        if value >= target {
+        if reaches(shares, f.price, target) {
             let parts: Vec<Part> = selection
                 .picks
                 .iter()
@@ -62,13 +100,17 @@ pub fn best_fund(funds: &[Fund], target: Cents, on: NaiveDate) -> Choice {
                 })
                 .collect();
             let gain = gain::totals(&parts, valuation).gain;
-            // `gain / value` against `g / v`, cross-multiplied.
-            if best.is_none_or(|(t, _, g, v)| {
-                let this = i128::from(gain.0) * i128::from(v.0);
-                let other = i128::from(g.0) * i128::from(value.0);
-                beats((this, &f.ticker), (other, t))
-            }) {
-                best = Some((&f.ticker, shares, gain, value));
+            let cover = Cover {
+                ticker: &f.ticker,
+                shares,
+                value,
+                gain,
+            };
+            if best
+                .as_ref()
+                .is_none_or(|b| cover.compare(b, target).is_lt())
+            {
+                best = Some(cover);
             }
         } else if value > Cents::ZERO
             && closest.is_none_or(|(t, v)| beats((value, &f.ticker), (v, t)))
@@ -77,10 +119,10 @@ pub fn best_fund(funds: &[Fund], target: Cents, on: NaiveDate) -> Choice {
         }
     }
     match best {
-        Some((ticker, shares, gain, _)) => Choice::Best {
-            ticker: ticker.to_string(),
-            shares,
-            gain,
+        Some(c) => Choice::Best {
+            ticker: c.ticker.to_string(),
+            shares: c.shares,
+            gain: c.gain,
         },
         None => Choice::NoneCovers {
             closest: closest.map(|(t, v)| (t.to_string(), v)),
@@ -96,15 +138,21 @@ pub fn shares_for(fund: &Fund, target: Cents, on: NaiveDate) -> Shares {
     let whole = plan_shares(target, fund.price);
     let valuation = Valuation::AtPrice(fund.price);
     let held = whole - select::automatic(&fund.candidates, whole, valuation, on).shortfall;
-    if held.at(fund.price) >= target {
+    if reaches(held, fund.price, target) {
         held
     } else {
         whole
     }
 }
 
+/// Whether `shares` are worth `target`, unrounded: a value rounded up to the
+/// target falls short of it.
+fn reaches(shares: Shares, price: Cents, target: Cents) -> bool {
+    shares.milli_cents(price) >= i128::from(target.0) * i128::from(SCALE)
+}
+
 /// The larger amount wins; an equal one goes to the earlier ticker.
-fn beats<T: Ord>((amount, ticker): (T, &str), (other, other_ticker): (T, &str)) -> bool {
+fn beats((amount, ticker): (Cents, &str), (other, other_ticker): (Cents, &str)) -> bool {
     amount > other || (amount == other && ticker < other_ticker)
 }
 
@@ -172,6 +220,55 @@ mod tests {
                 gain: Cents(9_000),
             }
         );
+    }
+
+    #[test]
+    fn a_steeper_gain_does_not_excuse_going_far_past_the_target() {
+        let funds = [
+            fund("TDF35", 500_000, &[(1, old(), 50_000, 20)]),
+            fund("TDF45", 1_000, &[(2, old(), 800, 20)]),
+        ];
+        let Choice::Best { ticker, shares, .. } = best_fund(&funds, Cents(10_000), on()) else {
+            panic!("no fund chosen");
+        };
+        assert_eq!((ticker.as_str(), shares), ("TDF45", Shares::whole(10)));
+    }
+
+    #[test]
+    fn a_small_overshoot_does_not_rule_out_the_steeper_gain() {
+        let funds = [
+            fund("TDF35", 5_100, &[(1, old(), 1_000, 20)]),
+            fund("TDF45", 1_000, &[(2, old(), 800, 20)]),
+        ];
+        let Choice::Best { ticker, shares, .. } = best_fund(&funds, Cents(10_000), on()) else {
+            panic!("no fund chosen");
+        };
+        assert_eq!((ticker.as_str(), shares), ("TDF35", Shares::whole(2)));
+    }
+
+    #[test]
+    fn when_every_fund_goes_far_past_the_target_the_one_giving_least_is_best() {
+        let funds = [
+            fund("TDF35", 40_000, &[(1, old(), 1_000, 20)]),
+            fund("TDF45", 20_000, &[(2, old(), 15_000, 20)]),
+        ];
+        let Choice::Best { ticker, shares, .. } = best_fund(&funds, Cents(10_000), on()) else {
+            panic!("no fund chosen");
+        };
+        assert_eq!((ticker.as_str(), shares), ("TDF45", Shares::whole(1)));
+    }
+
+    #[test]
+    fn a_part_share_whose_value_only_rounds_up_to_the_target_does_not_reach_it() {
+        // 3.002 shares at $33.33 are worth $100.05666.
+        let mut f = fund("TDF45", 3_333, &[(1, old(), 2_000, 0)]);
+        f.candidates[0].available = Shares(3_002);
+        let target = Cents(10_006);
+        assert!(matches!(
+            best_fund(std::slice::from_ref(&f), target, on()),
+            Choice::NoneCovers { .. }
+        ));
+        assert_eq!(shares_for(&f, target, on()), Shares::whole(4));
     }
 
     #[test]
