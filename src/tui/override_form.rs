@@ -1,10 +1,10 @@
 //! The override: every long-term lot a donation could draw on, and the shares
 //! to take from each, typed by hand.
 
-use super::cursor::{Cursor, Scroll, Viewport, scroll_key};
+use super::centered;
+use super::cursor::{Cursor, Scroll, Viewport, scroll_key, viewport};
 use super::form::Outcome;
 use super::text::{Edit, TextBuffer, is_bare};
-use super::{centered, viewport};
 use crate::calc::select::{Candidate, Pick};
 use crate::calc::term::is_long_term;
 use crate::db::{Db, Donation};

@@ -1,10 +1,10 @@
 //! The Donations screen: every donation and plan, and the lots the selected
 //! one draws on.
 
-use super::cursor::{Cursor, Scroll, Viewport};
+use super::cursor::{Cursor, Scroll, Viewport, viewport};
 use super::lots::percent;
 use super::table::{self, Column};
-use super::{signed, viewport, visible_rows};
+use super::{signed, visible_rows};
 use crate::shares::Shares;
 use crate::summary::{DonationRow, LineRow};
 use jluszcz_finance_utils::impl_scroll;
@@ -376,7 +376,10 @@ pub(super) mod tests {
             .map(|x| buf[(x, y)].fg)
             .collect::<Vec<_>>();
         assert!(fg.contains(&ratatui::style::Color::Red), "{fg:?}");
-        assert_eq!(fg_of(&mut app, "2026-03-01", "$10.00"), crate::tui::GAIN);
+        assert_eq!(
+            fg_of(&mut app, "2026-03-01", "$10.00"),
+            crate::tui::POSITIVE
+        );
         assert!(screen(&mut app, 120, 24).contains("Red: short-term"));
     }
 
@@ -401,8 +404,14 @@ pub(super) mod tests {
         .unwrap();
         let mut app = App::new(db, today()).unwrap();
         press(&mut app, KeyCode::Char('2'));
-        assert_eq!(fg_of(&mut app, "2026-01-05", "-$20.00"), crate::tui::LOSS);
-        assert_eq!(fg_of(&mut app, "2026-01-05", "-25.0%"), crate::tui::LOSS);
+        assert_eq!(
+            fg_of(&mut app, "2026-01-05", "-$20.00"),
+            crate::tui::NEGATIVE
+        );
+        assert_eq!(
+            fg_of(&mut app, "2026-01-05", "-25.0%"),
+            crate::tui::NEGATIVE
+        );
     }
 
     #[test]

@@ -1,10 +1,10 @@
 //! The Lots screen: every lot and what is left of it.
 
-use super::cursor::{Cursor, Scroll, Viewport};
+use super::cursor::{Cursor, Scroll, Viewport, viewport};
 use super::help;
 use super::search::{Search, SearchBox};
 use super::table::{self, Column};
-use super::{signed, viewport, visible_rows};
+use super::{signed, visible_rows};
 use crate::calc::gain;
 use crate::id::LotId;
 use crate::money::Cents;
@@ -246,7 +246,7 @@ pub(super) mod tests {
     use crate::db::NewLot;
     use crate::money::Cents;
     use crate::shares::Shares;
-    use crate::tui::GAIN;
+    use crate::tui::POSITIVE;
     use crate::tui::app::App;
     use crate::tui::test_support::{app, day, fg_of, fixture_db, press, screen, today, type_text};
     use ratatui::crossterm::event::KeyCode;
@@ -420,8 +420,8 @@ pub(super) mod tests {
     #[test]
     fn a_lots_gain_and_its_percent_are_drawn_green() {
         let mut app = app();
-        assert_eq!(fg_of(&mut app, "2020-01-10", "$300"), GAIN);
-        assert_eq!(fg_of(&mut app, "2020-01-10", "150.0%"), GAIN);
+        assert_eq!(fg_of(&mut app, "2020-01-10", "$300"), POSITIVE);
+        assert_eq!(fg_of(&mut app, "2020-01-10", "150.0%"), POSITIVE);
     }
 
     #[test]

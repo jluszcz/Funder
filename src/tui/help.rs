@@ -3,10 +3,7 @@
 
 use jluszcz_finance_utils::tui::help::Entry;
 pub(super) use jluszcz_finance_utils::tui::help::render_panel as render;
-pub(super) use jluszcz_finance_utils::tui::help::{closes, footer_items, opens};
-
-/// What separates one footer item from the next.
-pub(super) const SEPARATOR: &str = " · ";
+pub(super) use jluszcz_finance_utils::tui::help::{SEPARATOR, closes, footer, footer_items, opens};
 
 /// The app-wide keys, which the footer sets against its right edge.
 pub(super) const GLOBAL: &[Entry] = &[
@@ -181,7 +178,7 @@ mod tests {
     #[test]
     fn every_footer_fits_in_a_hundred_and_twenty_columns() {
         for table in ALL {
-            let line = footer_items(&[table, GLOBAL]).join(SEPARATOR);
+            let line = footer(&[table, GLOBAL]);
             assert!(line.chars().count() <= 120, "{line}");
         }
     }
