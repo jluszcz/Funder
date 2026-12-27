@@ -9,13 +9,13 @@ pub mod gain;
 pub mod select;
 pub mod term;
 
-/// The whole shares `target` buys at `price` a share, rounded down so a
-/// plan never overshoots what was meant to be given.
+/// The fewest whole shares worth at least `target` at `price` a share: the
+/// target is the least that is meant to be given.
 pub fn plan_shares(target: Cents, price: Cents) -> Shares {
     if target.0 <= 0 || price.0 <= 0 {
         return Shares::ZERO;
     }
-    Shares::whole(target.0 / price.0)
+    Shares::whole(target.0 / price.0 + i64::from(target.0 % price.0 > 0))
 }
 
 #[cfg(test)]
@@ -23,8 +23,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_target_buys_the_whole_shares_it_covers_rounded_down() {
-        assert_eq!(plan_shares(Cents(100_000), Cents(3_000)), Shares::whole(33));
+    fn a_target_plans_the_fewest_whole_shares_that_reach_it() {
+        assert_eq!(plan_shares(Cents(100_000), Cents(3_000)), Shares::whole(34));
         assert_eq!(plan_shares(Cents(90_000), Cents(3_000)), Shares::whole(30));
     }
 

@@ -272,12 +272,7 @@ impl App {
         match key.code {
             code if scroll_key(&mut self.donations_view, code) => {}
             KeyCode::Char('n') => {
-                let ticker = self
-                    .selected_donation()
-                    .map(|r| r.donation.ticker.clone())
-                    .or_else(|| self.funds_view.rows.first().map(|t| t.ticker.clone()))
-                    .unwrap_or_default();
-                self.modal = Some(Modal::Plan(PlanForm::new(&self.db, &ticker, self.today)));
+                self.modal = Some(Modal::Plan(PlanForm::new(&self.db, self.today)));
             }
             KeyCode::Char('r') | KeyCode::Char('e') => {
                 let Some(r) = self.selected_donation() else {
@@ -763,7 +758,7 @@ mod tests {
     use crate::db::DonationInput;
     use crate::shares::Shares;
     use crate::tui::donations::tests::app_with_donation;
-    use crate::tui::test_support::{app, ctrl, day, press, screen, shift, today, type_text};
+    use crate::tui::test_support::{app, ctrl, day, press, screen, today, type_text};
     use jluszcz_finance_utils::tui::app::App as _;
     use jluszcz_finance_utils::tui::status;
 
@@ -1143,12 +1138,9 @@ mod tests {
     }
 
     #[test]
-    fn enter_on_a_blank_ticker_plans_the_best_fund() {
+    fn planning_from_a_target_saves_a_plan_on_the_best_funds_highest_gain_lots() {
         let mut app = on_donations(app());
         press(&mut app, KeyCode::Char('n'));
-        app.on_key(shift(KeyCode::BackTab));
-        app.on_key(ctrl('u'));
-        press(&mut app, KeyCode::Tab);
         type_text(&mut app, "620");
         press(&mut app, KeyCode::Enter);
         assert!(
@@ -1159,23 +1151,7 @@ mod tests {
         let plan = &app.donations_view.rows[app.donations_view.cursor.index()];
         assert!(plan.donation.is_plan());
         assert_eq!(plan.donation.ticker, "TDF45");
-        assert_eq!(plan.donation.shares, Shares::whole(12));
-    }
-
-    #[test]
-    fn planning_from_a_target_saves_a_plan_on_the_highest_gain_lots() {
-        let mut app = on_donations(app());
-        press(&mut app, KeyCode::Char('n'));
-        type_text(&mut app, "620");
-        press(&mut app, KeyCode::Enter);
-        assert!(
-            app.modal.is_none(),
-            "{:?}",
-            app.status.message().map(|s| &s.text)
-        );
-        let plan = &app.donations_view.rows[app.donations_view.cursor.index()];
-        assert!(plan.donation.is_plan());
-        assert_eq!(plan.donation.shares, Shares::whole(12));
+        assert_eq!(plan.donation.shares, Shares::whole(13));
         assert_eq!(plan.lines[0].lot.bought, day(2021, 1, 10));
     }
 
@@ -1564,16 +1540,16 @@ mod tests {
     }
 
     #[test]
-    fn a_kept_lots_filter_does_not_change_the_ticker_a_new_plan_opens_on() {
-        let mut app = app();
-        press(&mut app, KeyCode::Char('/'));
-        type_text(&mut app, "usm");
+    fn a_new_plan_opens_on_a_blank_ticker_whatever_donation_is_selected() {
+        let mut app = on_donations(app());
+        press(&mut app, KeyCode::Char('n'));
+        type_text(&mut app, "100");
         press(&mut app, KeyCode::Enter);
-        let mut app = on_donations(app);
+        assert_eq!(app.donations_view.rows.len(), 1);
         press(&mut app, KeyCode::Char('n'));
         let Some(Modal::Plan(plan)) = &app.modal else {
             panic!("n opened no plan form");
         };
-        assert_eq!(plan.form.text(crate::tui::plan_form::TICKER), "TDF45");
+        assert_eq!(plan.form.text(crate::tui::plan_form::TICKER), "");
     }
 }

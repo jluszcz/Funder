@@ -5,7 +5,6 @@
 use super::form::{Field, Form, Outcome};
 use super::lots::percent;
 use crate::calc::best::Choice;
-use crate::calc::plan_shares;
 use crate::db::Db;
 use crate::donate::{self, BestFund, Plan};
 use crate::shares::Shares;
@@ -30,12 +29,13 @@ pub(super) struct PlanForm {
 }
 
 impl PlanForm {
-    /// Opens on the target, since the ticker is prefilled.
-    pub(super) fn new(db: &Db, ticker: &str, today: NaiveDate) -> PlanForm {
+    /// Opens on the target, with the ticker blank so the fund is chosen for
+    /// it.
+    pub(super) fn new(db: &Db, today: NaiveDate) -> PlanForm {
         let form = Form::new(
             " Plan a donation ",
             vec![
-                Field::text("Ticker", ticker),
+                Field::text("Ticker", ""),
                 Field::text("Target $", ""),
                 Field::text("Shares", ""),
             ],
@@ -94,7 +94,7 @@ impl PlanForm {
         let shares = (|| -> Result<Shares> {
             let ticker = self.form.ticker(TICKER)?;
             let target = self.form.cents(TARGET)?;
-            Ok(plan_shares(target, donate::current_price(db, &ticker)?))
+            donate::shares_for(db, &ticker, target, self.today)
         })();
         // Shares derived from a target that no longer prices are cleared, not
         // left behind for Enter to save.
@@ -170,6 +170,13 @@ impl PlanForm {
             })) => Ok(ticker.clone()),
             Some(Ok(_)) => bail!("{}", self.none_covers()),
             Some(Err(e)) => bail!("{e}"),
+            // Shares with no target name no fund to choose by, and a target
+            // typed now would replace them.
+            None if self.form.text(TICKER).trim().is_empty()
+                && !self.form.text(SHARES).trim().is_empty() =>
+            {
+                bail!("Ticker: needed to plan by shares; a blank one needs a target")
+            }
             // A blank ticker asks for the fund to be chosen, so what is
             // missing is the target it is chosen for.
             None if self.form.text(TICKER).trim().is_empty() => {
@@ -219,7 +226,9 @@ impl PlanForm {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tui::test_support::{ctrl, fixture_db, key, shift, today};
+    use crate::db::NewLot;
+    use crate::money::Cents;
+    use crate::tui::test_support::{ctrl, day, fixture_db, key, shift, today};
 
     fn type_into(p: &mut PlanForm, db: &Db, text: &str) {
         for c in text.chars() {
@@ -227,11 +236,11 @@ mod tests {
         }
     }
 
-    /// A plan form on a blank ticker, focused on the target.
-    fn blank(db: &Db) -> PlanForm {
-        let mut p = PlanForm::new(db, "TDF45", today());
+    /// A plan form with `ticker` typed, focused on the target.
+    fn on_ticker(db: &Db, ticker: &str) -> PlanForm {
+        let mut p = PlanForm::new(db, today());
         p.on_key(shift(KeyCode::BackTab), db);
-        p.on_key(ctrl('u'), db);
+        type_into(&mut p, db, ticker);
         p.on_key(key(KeyCode::Tab), db);
         p
     }
@@ -239,9 +248,9 @@ mod tests {
     #[test]
     fn a_blank_ticker_chooses_the_best_fund_and_fills_its_shares() {
         let db = fixture_db();
-        let mut p = blank(&db);
+        let mut p = PlanForm::new(&db, today());
         type_into(&mut p, &db, "620");
-        assert_eq!(p.form.text(SHARES), "12.000");
+        assert_eq!(p.form.text(SHARES), "13.000");
         let notes = p.notes();
         assert_eq!(notes[0], "Best: TDF45");
         let all = notes.join("\n");
@@ -249,7 +258,7 @@ mod tests {
         assert!(all.contains("USM has no price"), "{all}");
         assert_eq!(
             p.parsed().unwrap(),
-            ("TDF45".to_string(), Shares::whole(12))
+            ("TDF45".to_string(), Shares::whole(13))
         );
     }
 
@@ -257,7 +266,7 @@ mod tests {
     fn a_named_best_fund_shows_its_name() {
         let db = fixture_db();
         db.set_fund_name("TDF45", "Target date 2045").unwrap();
-        let mut p = blank(&db);
+        let mut p = PlanForm::new(&db, today());
         type_into(&mut p, &db, "620");
         assert_eq!(p.notes()[0], "Best: TDF45 (Target date 2045)");
     }
@@ -265,7 +274,7 @@ mod tests {
     #[test]
     fn a_target_no_one_fund_covers_says_so_and_cannot_be_saved() {
         let db = fixture_db();
-        let mut p = blank(&db);
+        let mut p = PlanForm::new(&db, today());
         type_into(&mut p, &db, "2000");
         let all = p.notes().join("\n");
         assert!(
@@ -279,7 +288,7 @@ mod tests {
     #[test]
     fn a_blank_ticker_with_an_unreadable_target_blames_the_target() {
         let db = fixture_db();
-        let mut p = blank(&db);
+        let mut p = PlanForm::new(&db, today());
         type_into(&mut p, &db, "6x0");
         let err = format!("{:#}", p.parsed().unwrap_err());
         assert!(err.starts_with("Target $"), "{err}");
@@ -289,7 +298,7 @@ mod tests {
     #[test]
     fn a_blank_ticker_with_no_target_asks_for_the_target() {
         let db = fixture_db();
-        let p = blank(&db);
+        let p = PlanForm::new(&db, today());
         let err = format!("{:#}", p.parsed().unwrap_err());
         assert!(err.starts_with("Target $"), "{err}");
         assert!(p.notes().is_empty(), "{:?}", p.notes());
@@ -298,7 +307,7 @@ mod tests {
     #[test]
     fn typing_a_ticker_after_a_best_choice_drops_the_best_note() {
         let db = fixture_db();
-        let mut p = blank(&db);
+        let mut p = PlanForm::new(&db, today());
         type_into(&mut p, &db, "620");
         p.on_key(shift(KeyCode::BackTab), &db);
         type_into(&mut p, &db, "TDF45");
@@ -307,26 +316,26 @@ mod tests {
             "{:?}",
             p.notes()
         );
-        assert_eq!(p.form.text(SHARES), "12.000");
+        assert_eq!(p.form.text(SHARES), "13.000");
     }
 
     #[test]
     fn clearing_the_ticker_again_resumes_choosing_the_fund() {
         let db = fixture_db();
-        let mut p = PlanForm::new(&db, "TDF45", today());
+        let mut p = on_ticker(&db, "TDF45");
         type_into(&mut p, &db, "620");
         p.on_key(shift(KeyCode::BackTab), &db);
         p.on_key(ctrl('u'), &db);
         assert_eq!(p.notes()[0], "Best: TDF45");
-        assert_eq!(p.form.text(SHARES), "12.000");
+        assert_eq!(p.form.text(SHARES), "13.000");
     }
 
     #[test]
-    fn typing_a_target_fills_the_whole_shares_it_buys() {
+    fn typing_a_target_fills_the_whole_shares_that_reach_it() {
         let db = fixture_db();
-        let mut p = PlanForm::new(&db, "TDF45", today());
+        let mut p = on_ticker(&db, "TDF45");
         type_into(&mut p, &db, "620");
-        assert_eq!(p.form.text(SHARES), "12.000");
+        assert_eq!(p.form.text(SHARES), "13.000");
         let notes = p.notes().join("\n");
         assert!(notes.contains("2 lots"), "{notes}");
         assert!(notes.contains("gain ~"), "{notes}");
@@ -334,9 +343,42 @@ mod tests {
     }
 
     #[test]
+    fn a_typed_ticker_whose_last_part_share_reaches_the_target_is_not_short() {
+        let db = fixture_db();
+        db.insert_lot(&NewLot {
+            ticker: "TDF35".into(),
+            bought: day(2020, 1, 10),
+            shares: Shares(8_500),
+            price: Cents(2_000),
+        })
+        .unwrap();
+        db.set_price("TDF35", today(), Cents(5_000)).unwrap();
+        let mut p = on_ticker(&db, "TDF35");
+        type_into(&mut p, &db, "420");
+        assert_eq!(p.form.text(SHARES), "8.500");
+        let notes = p.notes().join("\n");
+        assert!(!notes.contains("short"), "{notes}");
+        type_into(&mut p, &db, "0");
+        assert_eq!(p.form.text(SHARES), "84.000");
+        let notes = p.notes().join("\n");
+        assert!(notes.contains("75.500 shares short"), "{notes}");
+    }
+
+    #[test]
+    fn shares_typed_with_no_ticker_or_target_ask_for_the_ticker() {
+        let db = fixture_db();
+        let mut p = PlanForm::new(&db, today());
+        p.on_key(key(KeyCode::Tab), &db);
+        type_into(&mut p, &db, "5");
+        let err = format!("{:#}", p.parsed().unwrap_err());
+        assert!(err.starts_with("Ticker"), "{err}");
+        assert_eq!(p.notes(), [err]);
+    }
+
+    #[test]
     fn a_plan_on_one_lot_says_lot() {
         let db = fixture_db();
-        let mut p = PlanForm::new(&db, "TDF45", today());
+        let mut p = on_ticker(&db, "TDF45");
         type_into(&mut p, &db, "100");
         let notes = p.notes().join("\n");
         assert!(notes.starts_with("1 lot ·"), "{notes}");
@@ -345,7 +387,7 @@ mod tests {
     #[test]
     fn shares_typed_by_hand_are_previewed_as_typed() {
         let db = fixture_db();
-        let mut p = PlanForm::new(&db, "TDF45", today());
+        let mut p = on_ticker(&db, "TDF45");
         p.on_key(key(KeyCode::Tab), &db);
         type_into(&mut p, &db, "25");
         let notes = p.notes().join("\n");
@@ -357,9 +399,9 @@ mod tests {
         let db = fixture_db();
         db.set_fund_name("TDF45", "Target date 2045").unwrap();
         db.set_fund_name("USM", "US total market").unwrap();
-        let priced = PlanForm::new(&db, "TDF45", today());
+        let priced = on_ticker(&db, "TDF45");
         assert_eq!(priced.notes()[0], "Target date 2045");
-        let mut p = PlanForm::new(&db, "", today());
+        let mut p = PlanForm::new(&db, today());
         p.on_key(shift(KeyCode::BackTab), &db);
         type_into(&mut p, &db, "usm");
         assert_eq!(p.notes()[0], "US total market");
@@ -368,13 +410,13 @@ mod tests {
     #[test]
     fn an_unnamed_fund_adds_no_note() {
         let db = fixture_db();
-        assert!(PlanForm::new(&db, "TDF45", today()).notes().is_empty());
+        assert!(on_ticker(&db, "TDF45").notes().is_empty());
     }
 
     #[test]
     fn a_ticker_with_no_price_previews_how_to_set_one() {
         let db = fixture_db();
-        let mut p = PlanForm::new(&db, "USM", today());
+        let mut p = on_ticker(&db, "USM");
         p.on_key(key(KeyCode::Tab), &db);
         type_into(&mut p, &db, "1");
         assert!(p.notes().join("\n").contains("e on the Funds screen"));
@@ -383,7 +425,7 @@ mod tests {
     #[test]
     fn clearing_the_target_clears_the_shares_it_had_filled() {
         let db = fixture_db();
-        let mut p = PlanForm::new(&db, "TDF45", today());
+        let mut p = on_ticker(&db, "TDF45");
         type_into(&mut p, &db, "620");
         p.on_key(ctrl('u'), &db);
         assert_eq!(p.form.text(SHARES), "");
@@ -393,7 +435,7 @@ mod tests {
     #[test]
     fn switching_to_a_ticker_with_no_price_clears_the_shares_it_had_filled() {
         let db = fixture_db();
-        let mut p = PlanForm::new(&db, "TDF45", today());
+        let mut p = on_ticker(&db, "TDF45");
         type_into(&mut p, &db, "620");
         p.on_key(shift(KeyCode::BackTab), &db);
         p.on_key(ctrl('u'), &db);

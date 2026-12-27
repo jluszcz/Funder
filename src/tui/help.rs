@@ -43,7 +43,7 @@ pub(super) const LOTS: &[Entry] = &[
     Entry::own(
         "s",
         "sort",
-        "Sort by purchase date, oldest first, or by gain in dollars, largest first",
+        "Sort by purchase date, oldest first, or by gain in dollars or percent, largest first",
     ),
     SHOW_ALL,
 ];
@@ -59,7 +59,7 @@ pub(super) const DONATIONS: &[Entry] = &[
     Entry::own(
         "n",
         "plan",
-        "Plan a donation from a dollar target; a blank ticker picks the fund that removes the most gain",
+        "Plan a donation of at least a dollar target; a blank ticker picks the fund with the most gain per dollar",
     ),
     Entry::own(
         "r",

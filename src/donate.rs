@@ -84,6 +84,16 @@ pub fn save_plan(db: &Db, ticker: &str, shares: Shares, today: NaiveDate) -> Res
     db.write_donation(None, &input, &plan.selection.picks)
 }
 
+/// The shares of `ticker` to plan for a dollar target.
+pub fn shares_for(db: &Db, ticker: &str, target: Cents, today: NaiveDate) -> Result<Shares> {
+    let fund = Fund {
+        ticker: ticker.to_string(),
+        price: current_price(db, ticker)?,
+        candidates: db.candidates(ticker, None)?,
+    };
+    Ok(best::shares_for(&fund, target, today))
+}
+
 /// The fund a dollar target is best given from, and the held tickers with
 /// shares left that could not be weighed for want of a price.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -249,7 +259,7 @@ mod tests {
         let Choice::Best { ticker, shares, .. } = best.choice else {
             panic!("no fund chosen: {best:?}");
         };
-        assert_eq!((ticker.as_str(), shares), ("TDF45", Shares::whole(12)));
+        assert_eq!((ticker.as_str(), shares), ("TDF45", Shares::whole(13)));
         assert_eq!(best.unpriced, ["USM"]);
     }
 

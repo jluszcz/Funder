@@ -17,16 +17,18 @@ funder import <report.xlsx> # add a brokerage activity report's purchases and gi
 ```
 
 `1` shows the Lots: every purchase with shares left, what is left of it, and its gain, in dollars
-and percent, at the current price; `s` sorts them by date or by gain, and `h` shows the used-up
-ones too. `a`, `e`, and `d` add, edit, and delete a lot; `/` filters them by date, ticker, or fund
-name; `?` lists every key.
+and percent, at the current price; `s` sorts them by date, by gain, or by gain percent, and `h`
+shows the used-up ones too. `a`, `e`, and `d` add, edit, and delete a lot; `/` filters them by date,
+ticker, or fund name; `?` lists every key.
 
-`2` shows the Donations. `n` plans one from a dollar target, drawing on the long-term lots with the
-highest gain; leaving the ticker blank picks the one fund whose long-term lots remove the most gain
-for the target. `r` records it once the shares have moved; `c` marks it claimed.
-`o` lists every long-term lot a donation could draw on, losing ones in red, and takes the shares
-typed against each; those choices survive recording. A short-term lot is listed, also in red, only
-if the donation already draws on it. `A` restores the automatic choice.
+`2` shows the Donations. `n` plans one from a dollar target, taking the fewest whole shares that
+reach it from the long-term lots with the highest gain. The ticker starts blank, which picks the one
+fund whose long-term lots remove the most gain per dollar given without going more than 10% past the
+target, or the one closest to it when all do; typing one gives from that fund. `r` records it once
+the shares have moved; `c` marks it claimed. `o` lists every long-term lot a donation could draw on,
+losing ones in red, and takes the shares typed against each; those choices survive recording. A
+short-term lot is listed, also in red, only if the donation already draws on it. `A` restores the
+automatic choice.
 
 `3` shows the Funds: each ticker's name, its price and the date it was set, with what is left of it
 valued at that price. `e` edits the selected fund's price and name. Saving a price dates it today
