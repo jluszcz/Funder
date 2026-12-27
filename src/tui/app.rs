@@ -5,7 +5,7 @@ use super::donations::{self, DonationsView};
 use super::form::{self, Field, Form, Outcome};
 use super::funds::{self, FundsView};
 use super::help;
-use super::lots::{self, LotsView};
+use super::lots::{self, LotsView, Sort};
 use super::override_form::{self, OverrideForm};
 use super::plan_form::PlanForm;
 use super::search::{self, Search};
@@ -225,7 +225,8 @@ impl App {
                     self.info(format!("Delete the lot bought {bought}? y to confirm"));
                 }
             }
-            KeyCode::Char('s') => {
+            KeyCode::Char('s') => self.lots_view.cycle_sort(),
+            KeyCode::Char('h') => {
                 self.lots_view.show_all = !self.lots_view.show_all;
                 self.reload()?;
             }
@@ -558,7 +559,10 @@ impl App {
             {
                 format!("{}{} ", LOTS_SEARCH_TITLE, self.lots_view.search())
             }
-            Screen::Lots => " Lots ".to_string(),
+            Screen::Lots => match self.lots_view.sort {
+                Sort::Bought => " Lots by date ".to_string(),
+                Sort::Gain => " Lots by gain ".to_string(),
+            },
             Screen::Donations => " Donations ".to_string(),
             Screen::Funds => " Funds ".to_string(),
         }
@@ -790,7 +794,7 @@ mod tests {
         assert!(!text.contains("2020-01-10"), "{text}");
         let footer = text.lines().last().unwrap();
         assert!(
-            footer.contains("d delete · / search · s show (1)  "),
+            footer.contains("d delete · / search · s sort · h show (1)  "),
             "{footer}"
         );
         press(&mut app, KeyCode::Char('3'));
@@ -800,16 +804,16 @@ mod tests {
     }
 
     #[test]
-    fn s_shows_every_lot_and_hides_the_used_up_ones_again() {
+    fn h_shows_every_lot_and_hides_the_used_up_ones_again() {
         let mut app = app_with_a_lot_used_up();
-        press(&mut app, KeyCode::Char('s'));
+        press(&mut app, KeyCode::Char('h'));
         let text = screen(&mut app, 120, 20);
         assert!(text.contains("2020-01-10"), "{text}");
         assert!(
-            text.lines().last().unwrap().contains("s hide (1)"),
+            text.lines().last().unwrap().contains("h hide (1)"),
             "{text}"
         );
-        press(&mut app, KeyCode::Char('s'));
+        press(&mut app, KeyCode::Char('h'));
         assert!(!screen(&mut app, 120, 20).contains("2020-01-10"));
     }
 
@@ -818,22 +822,22 @@ mod tests {
         let mut app = app_with_a_lot_used_up();
         press(&mut app, KeyCode::Down);
         let id = app.selected_lot().unwrap().lot.id;
-        press(&mut app, KeyCode::Char('s'));
+        press(&mut app, KeyCode::Char('h'));
         assert_eq!(app.selected_lot().unwrap().lot.id, id);
     }
 
     #[test]
     fn hiding_a_lot_above_the_selected_one_keeps_the_selection_on_its_lot() {
         let mut app = app_with_a_lot_used_up();
-        press(&mut app, KeyCode::Char('s'));
+        press(&mut app, KeyCode::Char('h'));
         press(&mut app, KeyCode::End);
         let id = app.selected_lot().unwrap().lot.id;
-        press(&mut app, KeyCode::Char('s'));
+        press(&mut app, KeyCode::Char('h'));
         assert_eq!(app.selected_lot().unwrap().lot.id, id);
     }
 
     #[test]
-    fn with_every_lot_used_up_the_screen_says_s_shows_them() {
+    fn with_every_lot_used_up_the_screen_says_h_shows_them() {
         let db = crate::tui::test_support::fixture_db();
         for (i, lot) in db.lots().unwrap().into_iter().enumerate() {
             db.write_donation(
@@ -855,11 +859,11 @@ mod tests {
         let mut app = App::new(db, today()).unwrap();
         let text = screen(&mut app, 120, 20);
         assert!(
-            text.lines().last().unwrap().contains("s show (3)"),
+            text.lines().last().unwrap().contains("h show (3)"),
             "{text}"
         );
         assert!(
-            text.contains("Every lot is used up: s shows them"),
+            text.contains("Every lot is used up: h shows them"),
             "{text}"
         );
         assert!(!text.contains("Bought"), "{text}");

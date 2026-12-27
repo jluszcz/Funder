@@ -17,7 +17,7 @@ funder import <report.xlsx> # add a brokerage activity report's purchases and gi
 ```
 
 `1` shows the Lots: every purchase with shares left, what is left of it, and its gain, in dollars
-and percent, at the current price; `s` shows the used-up ones too. `a`, `e`, and `d` add, edit,
+and percent, at the current price; `s` sorts them by date or by gain, and `h` shows the used-up ones too. `a`, `e`, and `d` add, edit,
 and delete a lot; `/` filters them by date, ticker, or fund name; `?` lists every key.
 
 `2` shows the Donations. `n` plans one from a dollar target, drawing on the long-term lots with the
