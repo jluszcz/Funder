@@ -1,4 +1,5 @@
-//! Which single fund a dollar target is best given from: the most gain removed.
+//! Which single fund a dollar target is best given from: the most gain removed
+//! per dollar given.
 
 use super::gain::{self, Part, Valuation};
 use super::plan_shares;
@@ -17,7 +18,8 @@ pub struct Fund {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Choice {
-    /// The fund whose automatic selection covers the target with the most gain.
+    /// The fund whose automatic selection covers the target with the most gain
+    /// per dollar given.
     Best {
         ticker: String,
         shares: Shares,
@@ -29,10 +31,11 @@ pub enum Choice {
 }
 
 /// The fund to give `target` from: of those whose long-term gaining lots
-/// cover the whole shares it buys, the one removing the most gain. Ties go
-/// to the first ticker, so the choice does not move between runs.
+/// reach it, the one removing the most gain per dollar given, so that a fund
+/// is not chosen for overshooting the target. Ties go to the first ticker, so
+/// the choice does not move between runs.
 pub fn best_fund(funds: &[Fund], target: Cents, on: NaiveDate) -> Choice {
-    let mut best: Option<(&str, Shares, Cents)> = None;
+    let mut best: Option<(&str, Shares, Cents, Cents)> = None;
     let mut closest: Option<(&str, Cents)> = None;
     for f in funds {
         let shares = plan_shares(target, f.price);
@@ -41,7 +44,11 @@ pub fn best_fund(funds: &[Fund], target: Cents, on: NaiveDate) -> Choice {
         }
         let valuation = Valuation::AtPrice(f.price);
         let selection = select::automatic(&f.candidates, shares, valuation, on);
-        if selection.shortfall == Shares::ZERO {
+        // Every share of a fund can reach the target and still fall short of
+        // the whole share it was rounded up to.
+        let shares = shares - selection.shortfall;
+        let value = shares.at(f.price);
+        if value >= target {
             let parts: Vec<Part> = selection
                 .picks
                 .iter()
@@ -55,19 +62,22 @@ pub fn best_fund(funds: &[Fund], target: Cents, on: NaiveDate) -> Choice {
                 })
                 .collect();
             let gain = gain::totals(&parts, valuation).gain;
-            if best.is_none_or(|(t, _, g)| beats((gain, &f.ticker), (g, t))) {
-                best = Some((&f.ticker, shares, gain));
+            // `gain / value` against `g / v`, cross-multiplied.
+            if best.is_none_or(|(t, _, g, v)| {
+                let this = i128::from(gain.0) * i128::from(v.0);
+                let other = i128::from(g.0) * i128::from(value.0);
+                beats((this, &f.ticker), (other, t))
+            }) {
+                best = Some((&f.ticker, shares, gain, value));
             }
-        } else {
-            let value = (shares - selection.shortfall).at(f.price);
-            if value > Cents::ZERO && closest.is_none_or(|(t, v)| beats((value, &f.ticker), (v, t)))
-            {
-                closest = Some((&f.ticker, value));
-            }
+        } else if value > Cents::ZERO
+            && closest.is_none_or(|(t, v)| beats((value, &f.ticker), (v, t)))
+        {
+            closest = Some((&f.ticker, value));
         }
     }
     match best {
-        Some((ticker, shares, gain)) => Choice::Best {
+        Some((ticker, shares, gain, _)) => Choice::Best {
             ticker: ticker.to_string(),
             shares,
             gain,
@@ -78,8 +88,23 @@ pub fn best_fund(funds: &[Fund], target: Cents, on: NaiveDate) -> Choice {
     }
 }
 
+/// The shares to plan from `fund` for `target`: the whole shares that reach
+/// it, or every eligible share when those reach it with a part share. A fund
+/// that cannot reach it keeps the whole shares, so the plan shows how far
+/// short it falls.
+pub fn shares_for(fund: &Fund, target: Cents, on: NaiveDate) -> Shares {
+    let whole = plan_shares(target, fund.price);
+    let valuation = Valuation::AtPrice(fund.price);
+    let held = whole - select::automatic(&fund.candidates, whole, valuation, on).shortfall;
+    if held.at(fund.price) >= target {
+        held
+    } else {
+        whole
+    }
+}
+
 /// The larger amount wins; an equal one goes to the earlier ticker.
-fn beats((amount, ticker): (Cents, &str), (other, other_ticker): (Cents, &str)) -> bool {
+fn beats<T: Ord>((amount, ticker): (T, &str), (other, other_ticker): (T, &str)) -> bool {
     amount > other || (amount == other && ticker < other_ticker)
 }
 
@@ -129,6 +154,22 @@ mod tests {
                 ticker: "TDF35".into(),
                 shares: Shares::whole(10),
                 gain: Cents(30_000),
+            }
+        );
+    }
+
+    #[test]
+    fn a_fund_is_not_best_for_overshooting_the_target() {
+        let funds = [
+            fund("TDF35", 40_000, &[(1, old(), 30_000, 20)]),
+            fund("TDF45", 5_000, &[(2, old(), 500, 20)]),
+        ];
+        assert_eq!(
+            best_fund(&funds, Cents(10_000), on()),
+            Choice::Best {
+                ticker: "TDF45".into(),
+                shares: Shares::whole(2),
+                gain: Cents(9_000),
             }
         );
     }
@@ -185,11 +226,29 @@ mod tests {
     }
 
     #[test]
-    fn a_target_below_every_price_covers_nothing() {
+    fn a_target_below_the_price_is_covered_by_one_share() {
         let funds = [fund("TDF45", 5_000, &[(1, old(), 2_000, 20)])];
         assert_eq!(
             best_fund(&funds, Cents(4_000), on()),
-            Choice::NoneCovers { closest: None }
+            Choice::Best {
+                ticker: "TDF45".into(),
+                shares: Shares::whole(1),
+                gain: Cents(3_000),
+            }
+        );
+    }
+
+    #[test]
+    fn a_fund_whose_last_part_share_reaches_the_target_covers_it() {
+        let mut f = fund("TDF45", 5_000, &[(1, old(), 2_000, 0)]);
+        f.candidates[0].available = Shares(8_500);
+        assert_eq!(
+            best_fund(&[f], Cents(42_000), on()),
+            Choice::Best {
+                ticker: "TDF45".into(),
+                shares: Shares(8_500),
+                gain: Cents(25_500),
+            }
         );
     }
 }

@@ -207,7 +207,9 @@ pub(super) mod tests {
     use crate::money::Cents;
     use crate::shares::Shares;
     use crate::tui::app::App;
-    use crate::tui::test_support::{day, fg_of, fixture_db, press, screen, today, type_text};
+    use crate::tui::test_support::{
+        day, fg_of, fixture_db, press, screen, shift, today, type_text,
+    };
     use jluszcz_finance_utils::tui::app::App as _;
     use ratatui::crossterm::event::KeyCode;
 
@@ -294,6 +296,9 @@ pub(super) mod tests {
     fn a_shortfall_plans_note_is_fully_visible_at_a_hundred_and_twenty_columns() {
         let mut app = app_with_donation();
         press(&mut app, KeyCode::Char('n'));
+        app.on_key(shift(KeyCode::BackTab));
+        type_text(&mut app, "TDF45");
+        press(&mut app, KeyCode::Tab);
         press(&mut app, KeyCode::Tab);
         type_text(&mut app, "25");
         press(&mut app, KeyCode::Enter);

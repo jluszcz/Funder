@@ -26,6 +26,9 @@ pub(super) enum Sort {
     /// Largest gain in dollars first, then lots with no price, then used-up
     /// ones.
     Gain,
+    /// Largest gain as a percent of basis first, which for a fixed amount
+    /// given is the most gain removed; then as `Gain`.
+    Percent,
 }
 
 impl Sort {
@@ -34,13 +37,15 @@ impl Sort {
         match self {
             Sort::Bought => " Lots by date ",
             Sort::Gain => " Lots by gain ",
+            Sort::Percent => " Lots by gain % ",
         }
     }
 
     fn next(self) -> Sort {
         match self {
             Sort::Bought => Sort::Gain,
-            Sort::Gain => Sort::Bought,
+            Sort::Gain => Sort::Percent,
+            Sort::Percent => Sort::Bought,
         }
     }
 }
@@ -132,6 +137,10 @@ impl Search for LotsView {
             Sort::Gain => self
                 .rows
                 .sort_by_key(|r| Reverse((r.left > Shares::ZERO, r.gain))),
+            Sort::Percent => self.rows.sort_by_key(|r| {
+                let percent = r.gain.and_then(|g| gain::percent(g, r.basis));
+                Reverse((r.left > Shares::ZERO, percent))
+            }),
         }
         self.cursor.clamp(self.rows.len());
         // A lot dropped or moved above the selected one would otherwise shift
@@ -337,7 +346,31 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn s_sorts_by_largest_gain_with_unpriced_lots_last_and_then_by_date_again() {
+    fn sorting_by_percent_puts_a_small_lot_with_a_steeper_gain_first() {
+        let db = fixture_db();
+        db.insert_lot(&NewLot {
+            ticker: "TDF45".into(),
+            bought: day(2022, 1, 10),
+            shares: Shares::whole(1),
+            price: Cents(1_000),
+        })
+        .unwrap();
+        let mut app = App::new(db, today()).unwrap();
+        press(&mut app, KeyCode::Char('s'));
+        assert_eq!(
+            bought(&app),
+            ["2021-01-10", "2020-01-10", "2022-01-10", "2026-03-01"]
+        );
+        press(&mut app, KeyCode::Char('s'));
+        assert_eq!(
+            bought(&app),
+            ["2022-01-10", "2021-01-10", "2020-01-10", "2026-03-01"]
+        );
+        assert!(screen(&mut app, 120, 20).contains(" Lots by gain % "));
+    }
+
+    #[test]
+    fn s_sorts_by_gain_then_percent_with_unpriced_lots_last_and_then_by_date_again() {
         let db = fixture_db();
         db.insert_lot(&NewLot {
             ticker: "USM".into(),
@@ -356,6 +389,11 @@ pub(super) mod tests {
             ["2021-01-10", "2020-01-10", "2019-01-10", "2026-03-01"]
         );
         assert!(screen(&mut app, 120, 20).contains(" Lots by gain "));
+        press(&mut app, KeyCode::Char('s'));
+        assert_eq!(
+            bought(&app),
+            ["2021-01-10", "2020-01-10", "2019-01-10", "2026-03-01"]
+        );
         press(&mut app, KeyCode::Char('s'));
         assert_eq!(bought(&app), by_date);
     }
