@@ -23,11 +23,20 @@ pub(super) enum Sort {
     /// Oldest purchase first.
     #[default]
     Bought,
-    /// Largest gain in dollars first, lots with no price last.
+    /// Largest gain in dollars first, then lots with no price, then used-up
+    /// ones.
     Gain,
 }
 
 impl Sort {
+    /// The Lots title while this is the order.
+    pub(super) fn title(self) -> &'static str {
+        match self {
+            Sort::Bought => " Lots by date ",
+            Sort::Gain => " Lots by gain ",
+        }
+    }
+
     fn next(self) -> Sort {
         match self {
             Sort::Bought => Sort::Gain,
@@ -117,9 +126,12 @@ impl Search for LotsView {
             .collect();
         match self.sort {
             Sort::Bought => {}
-            // Stable, so equal gains stay in purchase order; `None` is the
-            // least `Option`, so reversed it comes last.
-            Sort::Gain => self.rows.sort_by_key(|r| Reverse(r.gain)),
+            // Stable, so equal gains stay in purchase order. `None` is the
+            // least `Option`, so reversed it follows every gain; a used-up
+            // lot's gain is zero, which would otherwise rank it above a loss.
+            Sort::Gain => self
+                .rows
+                .sort_by_key(|r| Reverse((r.left > Shares::ZERO, r.gain))),
         }
         self.cursor.clamp(self.rows.len());
         // A lot dropped or moved above the selected one would otherwise shift
@@ -364,6 +376,7 @@ pub(super) mod tests {
         press(&mut app, KeyCode::Char('/'));
         type_text(&mut app, "TDF45");
         assert_eq!(bought(&app), ["2021-01-10", "2020-01-10"]);
+        assert!(screen(&mut app, 120, 20).contains(" Lots by gain · /TDF45 "));
     }
 
     #[test]

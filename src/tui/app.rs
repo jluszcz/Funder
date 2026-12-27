@@ -5,7 +5,7 @@ use super::donations::{self, DonationsView};
 use super::form::{self, Field, Form, Outcome};
 use super::funds::{self, FundsView};
 use super::help;
-use super::lots::{self, LotsView, Sort};
+use super::lots::{self, LotsView};
 use super::override_form::{self, OverrideForm};
 use super::plan_form::PlanForm;
 use super::search::{self, Search};
@@ -67,9 +67,8 @@ pub(super) enum Modal {
     Override(OverrideForm),
 }
 
-/// The Lots title up to the needle; the search box's caret is drawn this
-/// many characters into the title.
-const LOTS_SEARCH_TITLE: &str = " Lots · /";
+/// What the Lots title puts between the sort and the needle.
+const SEARCH_MARK: &str = "· /";
 
 const LOT_BOUGHT: usize = 0;
 const LOT_TICKER: usize = 1;
@@ -550,6 +549,12 @@ impl App {
         Ok(())
     }
 
+    /// The Lots title up to the needle; the search box's caret is drawn this
+    /// many characters into the title.
+    fn lots_search_title(&self) -> String {
+        format!("{}{SEARCH_MARK}", self.lots_view.sort.title())
+    }
+
     /// The Lots title carries the needle while one narrows the list, the
     /// way MisterManager's screens do.
     fn title(&self) -> String {
@@ -557,12 +562,9 @@ impl App {
             Screen::Lots
                 if !self.lots_view.search().is_empty() || self.lots_view.is_searching() =>
             {
-                format!("{}{} ", LOTS_SEARCH_TITLE, self.lots_view.search())
+                format!("{}{} ", self.lots_search_title(), self.lots_view.search())
             }
-            Screen::Lots => match self.lots_view.sort {
-                Sort::Bought => " Lots by date ".to_string(),
-                Sort::Gain => " Lots by gain ".to_string(),
-            },
+            Screen::Lots => self.lots_view.sort.title().to_string(),
             Screen::Donations => " Donations ".to_string(),
             Screen::Funds => " Funds ".to_string(),
         }
@@ -698,7 +700,7 @@ impl jluszcz_finance_utils::tui::app::App for App {
         if let Some(caret) = self.lots_view.search_box().caret()
             && self.is_searching_lots()
         {
-            let at = LOTS_SEARCH_TITLE.chars().count() + caret;
+            let at = self.lots_search_title().chars().count() + caret;
             frame.set_cursor_position((
                 (body.x + 1 + at as u16).min(body.right().saturating_sub(2)),
                 body.y,
@@ -815,6 +817,32 @@ mod tests {
         );
         press(&mut app, KeyCode::Char('h'));
         assert!(!screen(&mut app, 120, 20).contains("2020-01-10"));
+    }
+
+    #[test]
+    fn sorted_by_gain_used_up_lots_come_after_losing_and_unpriced_ones() {
+        let mut app = app_with_a_lot_used_up();
+        app.db
+            .insert_lot(&crate::db::NewLot {
+                ticker: "TDF45".into(),
+                bought: day(2022, 1, 10),
+                shares: Shares::whole(10),
+                price: crate::money::Cents(6_000),
+            })
+            .unwrap();
+        press(&mut app, KeyCode::Char('h')); // reloads, showing every lot
+        press(&mut app, KeyCode::Char('s'));
+        let rows = &app.lots_view.rows;
+        let bought: Vec<_> = rows.iter().map(|r| r.lot.bought).collect();
+        assert_eq!(
+            bought,
+            [
+                day(2021, 1, 10),
+                day(2022, 1, 10),
+                day(2026, 3, 1),
+                day(2020, 1, 10)
+            ]
+        );
     }
 
     #[test]
@@ -1039,7 +1067,7 @@ mod tests {
         let footer = text.lines().last().unwrap();
         assert!(footer.contains("a add"), "{footer}");
         assert!(!footer.contains("p price"), "{footer}");
-        assert!(!footer.contains("s show"), "{footer}");
+        assert!(!footer.contains("h show"), "{footer}");
     }
 
     #[test]
@@ -1461,7 +1489,7 @@ mod tests {
         let text = screen(&mut app, 120, 20);
         assert!(text.contains("2026-03-01"), "{text}");
         assert!(!text.contains("2020-01-10"), "{text}");
-        assert!(text.contains("Lots · /us"), "{text}");
+        assert!(text.contains("Lots by date · /us"), "{text}");
     }
 
     #[test]
